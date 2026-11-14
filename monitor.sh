@@ -12,8 +12,7 @@
 # Checks performed:
 #   1. Container health  (job-hunter, dashboard)
 #   2. Disk / RAM        (host resources)
-#   3. Qdrant healthz    (vector store)
-#   4. Harvest staleness (ops_heartbeat table — this file adds this check)
+#   3. Harvest staleness (ops_heartbeat table — this file adds this check)
 #
 # Harvest staleness dedup: /tmp/harvest_stale_alerted flag file.
 #   SET   when the alert fires (harvest too old).
@@ -142,16 +141,15 @@ check_harvest_staleness() {
 }
 
 # ---------------------------------------------------------------------------
-# Checks 1–3: containers / disk / RAM / Qdrant
+# Checks 1–2: containers / disk / RAM
 # (existing monitor.sh body goes here — add check_harvest_staleness below it)
 # ---------------------------------------------------------------------------
 
 # check_containers   # your existing function
 # check_disk_ram     # your existing function
-# check_qdrant       # your existing function
 
 # ---------------------------------------------------------------------------
-# Check 4 (new): harvest staleness
+# Check 3 (new): harvest staleness
 # ---------------------------------------------------------------------------
 
 check_harvest_staleness
