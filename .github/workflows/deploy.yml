@@ -5,8 +5,10 @@ name: Deploy
 # SEPARATE compose services sharing one image; `up -d --build` rebuilds the
 # image once (incl. the React static bundle) and recreates each service
 # independently, so recreating the dashboard does not disturb the running bot.
-# GIT_SHA is set inline so the ops startup ping keeps the deployed commit hash
-# (see Dockerfile ARG GIT_SHA / job_hunter/tg_logger.py).
+# GIT_SHA is set inline so the "harvest slot lost" warning names the deployed commit
+# (see Dockerfile ARG GIT_SHA / job_hunter/bot.py on_startup). A plain restart is silent: the ops
+# group hears about a deploy from the Notify steps below (dontkaiad/ops-notify, a public copy of
+# heylark-infra/ops; this repository is public, so it cannot use the private original).
 on:
   push:
     branches: [main]
@@ -74,3 +76,36 @@ jobs:
             done
 
             docker compose ps
+
+      - name: Notify (deploy ok)
+        uses: dontkaiad/ops-notify@v1
+        with:
+          project: job-hunter
+          kind: deploy_ok
+          token: ${{ secrets.TG_LOG_BOT_TOKEN }}
+          chat-id: ${{ secrets.TG_LOG_CHAT_ID }}
+
+      - name: Notify (deploy failed)
+        if: failure()
+        uses: dontkaiad/ops-notify@v1
+        with:
+          project: job-hunter
+          kind: deploy_fail
+          title: Deploy over SSH (build or the 60 s health wait; details in the run log)
+          token: ${{ secrets.TG_LOG_BOT_TOKEN }}
+          chat-id: ${{ secrets.TG_LOG_CHAT_ID }}
+
+  # Red tests skip the deploy job entirely: say so, otherwise a push that did not ship is silent.
+  notify-tests-failed:
+    needs: test
+    if: ${{ always() && needs.test.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify (deploy blocked by tests)
+        uses: dontkaiad/ops-notify@v1
+        with:
+          project: job-hunter
+          kind: deploy_fail
+          title: tests failed, nothing was deployed
+          token: ${{ secrets.TG_LOG_BOT_TOKEN }}
+          chat-id: ${{ secrets.TG_LOG_CHAT_ID }}
