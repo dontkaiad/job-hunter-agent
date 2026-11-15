@@ -36,7 +36,7 @@ import asyncio
 import logging
 from typing import Optional
 
-from . import tg_logger
+from . import ops_transient, tg_logger
 from .clock import now_utc
 
 logger = logging.getLogger(__name__)
@@ -137,8 +137,7 @@ class _WarningAlertHandler(logging.Handler):
             message = record.getMessage()
             if not _record_should_forward(message):
                 return
-            text = f"jobhunter warning: {message}"
-            _dispatch_to_loop(self._loop, text)
+            _dispatch_to_loop(self._loop, message)   # the header of the ops template already says job-hunter / warning
         except Exception:  # noqa: BLE001 — a logging handler MUST NOT raise
             pass
 
@@ -198,9 +197,18 @@ def install_loop_exception_handler(loop: asyncio.AbstractEventLoop) -> None:
         try:
             msg = context.get("message") or "unhandled loop exception"
             exc = context.get("exception")
-            text = f"jobhunter loop exception: {msg}"
+            if exc is not None and ops_transient.is_transient(exc):
+                # a dropped connection: counted, one alert per burst (the default handler above
+                # already wrote the full trace to the log)
+                action = ops_transient.tracker().record(exc)
+                if action:
+                    _fire_and_forget(tg_logger.send_alert(*action))
+                return
+            text = f"loop exception: {msg}"
             if exc is not None:
-                text = f"{text}: {exc!r}"
+                # class and code location only: the repr of an exception carries request/vacancy text
+                where = tg_logger.exc_where(exc)
+                text = f"{text}: {tg_logger.exc_label(exc)}" + (f" ({where})" if where else "")
             # Retrieve the send task's result (see _fire_and_forget) so a failing
             # send can't itself become an unretrieved task exception that
             # re-triggers THIS handler in an unbounded loop.

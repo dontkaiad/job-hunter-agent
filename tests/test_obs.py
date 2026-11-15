@@ -237,10 +237,12 @@ def test_loop_exception_handler_calls_default_and_forwards(monkeypatch):
 
     # Default handler preserved.
     assert default_called == ["Task exception was never retrieved"]
-    # Forwarded to ops with the message + the exception repr.
+    # Forwarded to ops with the message + the exception CLASS. The exception text ("boom") stays
+    # out of the alert: the repr of an exception can carry a vacancy text or a request.
     assert len(sent) == 1
     assert "Task exception was never retrieved" in sent[0]
-    assert "ValueError('boom')" in sent[0]
+    assert "ValueError" in sent[0]
+    assert "boom" not in sent[0]
 
 
 def test_loop_exception_handler_real_unretrieved_task_exception(monkeypatch):
@@ -275,7 +277,9 @@ def test_loop_exception_handler_real_unretrieved_task_exception(monkeypatch):
 
     asyncio.run(driver())
 
-    assert any("RuntimeError('unretrieved')" in m for m in sent), sent
+    # the class and the code location are reported; the exception text is not
+    assert any("RuntimeError" in m for m in sent), sent
+    assert not any("unretrieved'" in m or "('unretrieved" in m for m in sent), sent
 
 
 # ---------------------------------------------------------------------------
@@ -292,9 +296,12 @@ def test_identical_warning_storm_is_debounced(monkeypatch):
     async def fake_send_log(text):
         log_calls.append(text)
 
-    # Mock the underlying send_log (network), keep the REAL send_error_log so
+    # Mock the underlying send_alert (network), keep the REAL send_error_log so
     # its debounce is exercised.
-    monkeypatch.setattr(tg_logger, "send_log", fake_send_log)
+    async def fake_send_alert(*args, **kwargs):
+        log_calls.append(args)
+
+    monkeypatch.setattr(tg_logger, "send_alert", fake_send_alert)
 
     async def driver():
         loop = asyncio.get_running_loop()

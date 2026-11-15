@@ -261,18 +261,51 @@ def _make_bot():
     return b
 
 
-def test_startup_ping_calls_send_log_with_git_sha(monkeypatch):
-    """on_startup pings ops on EVERY start (deploys included) with the git sha."""
+def test_plain_restart_is_silent(monkeypatch):
+    """A plain restart sends NOTHING to ops: a deploy is reported by CI, a crash by the host
+    monitor. (It used to ping "jobhunter поднялся <sha>" on every start.)"""
     monkeypatch.setenv("GIT_SHA", "deadbee")
     sent = []
 
     async def fake_send_log(text):
-        sent.append(text)
+        sent.append(("log", text))
+
+    async def fake_send_alert(*a, **k):
+        sent.append(("alert", a))
+
+    from job_hunter import obs
 
     monkeypatch.setattr(tg_logger, "send_log", fake_send_log)
+    monkeypatch.setattr(tg_logger, "send_alert", fake_send_alert)
+    # the slot check itself is exercised in test_obs / the pure tests below; here: "no slot lost"
+    # (without this the check fails on the schema-less maintenance DB and on_startup returns early)
+    monkeypatch.setattr(obs, "missed_slot_note", lambda *a, **k: None)
     b = _make_bot()
-    asyncio.run(b.on_startup())     # empty DB: no baseline, so no missed-slot line
-    assert sent == ["✅ jobhunter поднялся deadbee"]
+    asyncio.run(b.on_startup())
+    assert sent == []
+
+
+def test_restart_that_ate_a_harvest_slot_warns_once(monkeypatch):
+    """The ONLY startup message: a scheduled harvest slot was lost to this restart."""
+    from job_hunter import obs
+
+    monkeypatch.setenv("GIT_SHA", "deadbee")
+    monkeypatch.setattr(
+        obs, "missed_slot_note",
+        lambda *a, **k: "⚠️ плановый харвест 2026-11-15 10:00 не выполнен; догоняющий запуск, если слот не старше 12 ч")
+    sent = []
+
+    async def fake_send_alert(emoji, word, title="", body="", **kw):
+        sent.append((emoji, word, title, body))
+
+    monkeypatch.setattr(tg_logger, "send_alert", fake_send_alert)
+    tg_logger._reset_debounce()
+    asyncio.run(_make_bot().on_startup())
+    assert len(sent) == 1
+    emoji, word, title, body = sent[0]
+    assert (emoji, word) == ("\U0001f7e0", "warning")
+    assert "deadbee" in title and "слот харвеста потерян" in title
+    assert body.startswith("плановый харвест 2026-11-15 10:00")      # the "⚠️ " prefix is stripped
 
 
 def test_missed_harvest_slot_pure():
@@ -315,10 +348,10 @@ def test_error_handler_fires_and_debounces(monkeypatch):
     after the debounce window -> sent again."""
     sent = []
 
-    async def fake_send_log(text):
-        sent.append(text)
+    async def fake_send_alert(emoji, word, title="", body="", **kw):
+        sent.append((emoji, word, title, body))
 
-    monkeypatch.setattr(tg_logger, "send_log", fake_send_log)
+    monkeypatch.setattr(tg_logger, "send_alert", fake_send_alert)
     tg_logger._reset_debounce()
 
     # Control the debounce clock deterministically.
@@ -337,7 +370,8 @@ def test_error_handler_fires_and_debounces(monkeypatch):
     r2 = asyncio.run(b.on_error(_ErrEvent(ValueError("boom"))))
     assert r1 is True and r2 is True
     assert len(sent) == 1
-    assert sent[0].startswith("🔴 jobhunter error:")
+    assert sent[0][:3] == ("\U0001f534", "error", "необработанная ошибка")
+    assert "ValueError" in sent[0][3] and "boom" not in repr(sent[0])      # class yes, text no
 
     # Advance past the debounce window -> identical error sends again.
     clock["t"] += tg_logger._DEBOUNCE_WINDOW_S + 1
@@ -346,13 +380,14 @@ def test_error_handler_fires_and_debounces(monkeypatch):
 
 
 def test_error_handler_distinct_errors_not_debounced(monkeypatch):
-    """Different error messages are NOT debounced against each other."""
+    """Errors of DIFFERENT classes are not debounced against each other. (The alert carries no
+    exception text, so two errors of one class from one place are the same problem and collapse.)"""
     sent = []
 
-    async def fake_send_log(text):
-        sent.append(text)
+    async def fake_send_alert(emoji, word, title="", body="", **kw):
+        sent.append((emoji, word, title, body))
 
-    monkeypatch.setattr(tg_logger, "send_log", fake_send_log)
+    monkeypatch.setattr(tg_logger, "send_alert", fake_send_alert)
     tg_logger._reset_debounce()
     monkeypatch.setattr(tg_logger.time, "monotonic", lambda: 5000.0)
 
@@ -362,7 +397,7 @@ def test_error_handler_distinct_errors_not_debounced(monkeypatch):
 
     b = _make_bot()
     asyncio.run(b.on_error(_ErrEvent(ValueError("one"))))
-    asyncio.run(b.on_error(_ErrEvent(ValueError("two"))))
+    asyncio.run(b.on_error(_ErrEvent(KeyError("two"))))
     assert len(sent) == 2
 
 
@@ -507,10 +542,10 @@ def test_on_error_graceful_when_event_has_no_exception_attr(monkeypatch):
     """
     sent = []
 
-    async def fake_send_log(text):
-        sent.append(text)
+    async def fake_send_alert(emoji, word, title="", body="", **kw):
+        sent.append((emoji, word, title, body))
 
-    monkeypatch.setattr(tg_logger, "send_log", fake_send_log)
+    monkeypatch.setattr(tg_logger, "send_alert", fake_send_alert)
     tg_logger._reset_debounce()
 
     b = _make_bot()
@@ -524,9 +559,9 @@ def test_on_error_graceful_when_event_has_no_exception_attr(monkeypatch):
 
     # Must return True (marks error handled) even with no .exception.
     assert result is True
-    # Must have called send_log with a string containing repr of the event.
+    # One alert, naming only the TYPE of the event (its repr could hold a user's message).
     assert len(sent) == 1
-    assert "jobhunter error" in sent[0]
+    assert "_BareEvent" in sent[0][2] and "object at 0x" not in repr(sent[0])
 
 
 def test_tg_logger_unconfigured_warning_fires_only_once(monkeypatch, caplog):

@@ -235,14 +235,13 @@ async def ensure_reconnected(conn: ResilientConn, dsn: str) -> ResilientConn:
 
     try:
         conn._sync_reconnect()
-        await tg_logger.send_log(
-            "⚠️ jobhunter: proactive DB reconnect before scheduled job "
-            "(conn was closed — DB restart?)"
+        await tg_logger.alert_warn(
+            "БД: переподключение перед плановой задачей",
+            body="соединение было закрыто (рестарт БД?)",
         )
     except Exception as exc:
-        await tg_logger.send_log(
-            f"🔴 jobhunter: proactive DB reconnect failed: {exc!r}"
-        )
+        # class only: the text of a DB error can carry a DSN or query data
+        await tg_logger.alert_error("БД: переподключение не удалось", exc)
         raise
 
     return conn

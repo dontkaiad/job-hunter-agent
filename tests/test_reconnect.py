@@ -182,12 +182,12 @@ def test_ensure_reconnected_closed_conn_reconnects_and_logs(monkeypatch):
     monkeypatch.setattr("job_hunter.store._raw_connect", lambda dsn: fresh)
     monkeypatch.setattr("job_hunter.store._RECONNECT_BACKOFF_BASE", 0.0)
 
-    logs: list[str] = []
+    logs: list = []
 
-    async def fake_send_log(text):
-        logs.append(text)
+    async def fake_send_alert(emoji, word, title="", body="", **kw):
+        logs.append((emoji, word, title, body))
 
-    monkeypatch.setattr("job_hunter.tg_logger.send_log", fake_send_log)
+    monkeypatch.setattr("job_hunter.tg_logger.send_alert", fake_send_alert)
 
     dead = _FakeConn(closed=1)
     rc = _resilient(dead)
@@ -196,8 +196,8 @@ def test_ensure_reconnected_closed_conn_reconnects_and_logs(monkeypatch):
     assert result is rc, "same ResilientConn object returned (reconnected in-place)"
     assert rc._inner is fresh, "_inner must be swapped to fresh conn"
     assert len(logs) == 1
-    assert "⚠️" in logs[0]
-    assert "reconnect" in logs[0].lower()
+    assert logs[0][:2] == ("\U0001f7e0", "warning")      # template: 🟠 warning
+    assert "переподключение" in logs[0][2]
 
 
 # ---------------------------------------------------------------------------

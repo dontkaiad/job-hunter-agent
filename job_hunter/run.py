@@ -20,6 +20,7 @@ one implementation.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import List, Optional
 
 from dotenv import load_dotenv
@@ -195,6 +196,16 @@ def _extract_red(stats: "pipeline.ScoreRunStats") -> bool:
     return bool(stats.extract_attempted and total / stats.extract_attempted > SCORE_FAIL_ALERT_RATIO)
 
 
+_OLD_PREFIX_RE = re.compile(r"^\S+\s+jobhunter\s+")
+
+
+def ops_alert_parts(text: str) -> "tuple[str, str]":
+    """Split the multi-line scoring/parked text into (title, body) for the ops template: the first
+    line without the old "<emoji> jobhunter " prefix is the title, the rest is the italic line. PURE."""
+    first, _, rest = text.partition("\n")
+    return _OLD_PREFIX_RE.sub("", first), rest
+
+
 def scoring_alert_text(stats: "pipeline.ScoreRunStats") -> Optional[str]:
     """Ops alert body when scoring OR extraction failed badly this run, else None. PURE.
 
@@ -318,11 +329,13 @@ async def harvest(cfg: Config, conn, bot: JobHunterBot, deps) -> List[int]:
     alert = scoring_alert_text(run_stats)
     if alert:
         print(f"[harvest] scoring alert: {run_stats.failed}/{run_stats.attempted} failed", flush=True)
-        await tg_logger.send_log(alert)  # never raises; at most one per run
+        title, body = ops_alert_parts(alert)
+        await tg_logger.send_alert("\U0001f534", "error", title, body)  # never raises; at most one per run
     else:
         info = parked_info_text(run_stats)
         if info:
-            await tg_logger.send_log(info)
+            title, body = ops_alert_parts(info)
+            await tg_logger.send_alert("\u2139\ufe0f", "info", title, body, silent=True)
 
     # 3) Notify the operator about ONLY the items freshly surfaced THIS run.
     # ``notify`` awaits EVERY send to completion (asyncio.gather) before

@@ -122,6 +122,14 @@ async def heartbeat_loop(path: str, interval: float = HEARTBEAT_INTERVAL_S) -> N
     while True:
         await asyncio.sleep(interval)
         write_heartbeat(path)
+        try:   # "recovered" after the quiet minutes that follow a burst of dropped connections
+            from . import ops_transient
+
+            action = ops_transient.tracker().tick()
+            if action:
+                await tg_logger.send_alert(*action)
+        except Exception:  # noqa: BLE001 - the counter must never stop the heartbeat
+            pass
 
 
 def start_heartbeat_thread(path: str, interval: float = HEARTBEAT_INTERVAL_S):
@@ -336,19 +344,13 @@ async def _amain(cfg: Config | None = None) -> None:
         bot.conn = conn
         await run_mod.harvest(cfg, conn, bot, deps)
 
-    # SECOND scheduled job (observability): once a day, the hour after the
-    # harvest, check whether the harvest heartbeat has gone stale and, if so,
-    # send a LOUD ops alert. Read-only against the ops heartbeat table; it never
-    # touches work_items, so advance() stays the sole pipeline-state writer.
-    async def _scheduled_staleness_check():
-        nonlocal conn
-        conn = await store.ensure_reconnected(conn, cfg.database_url)
-        bot.conn = conn
-        await obs.check_harvest_staleness(conn)
-
+    # The once-a-day harvest-staleness job (obs.check_harvest_staleness, 11:00) is NOT scheduled any
+    # more: the host monitor (heylark-infra monitoring/monitor.sh, check_harvest) reads the same
+    # ops_heartbeat row with the same 26 h threshold and reports a stale harvest as one incident
+    # with "recovered", so a second, differently worded alert for the same thing only duplicated it.
+    # add_staleness_job / check_harvest_staleness stay as tested helpers.
     tz = resolve_schedule_tz(os.environ.get("SCHEDULE_TZ"))
     scheduler = build_scheduler(_scheduled_harvest, tz)
-    add_staleness_job(scheduler, _scheduled_staleness_check, tz)
     try:
         schedule_catchup(scheduler, _scheduled_harvest, conn, tz)
     except Exception as exc:  # noqa: BLE001 - catch-up is best effort, never blocks startup

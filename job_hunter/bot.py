@@ -844,25 +844,25 @@ class JobHunterBot:
     # --- Ops-channel hooks (Part B) -----------------------------------------
 
     async def on_startup(self) -> None:
-        """aiogram @dp.startup() hook: ping the ops channel when polling starts (every start,
-        deploys included: the operator wants it). If a scheduled harvest slot was lost to this
-        restart, the same ping says so. SHORT_SHA is injected at image BUILD time (.dockerignore
-        excludes .git); ``tg_logger.send_log`` no-ops when unconfigured and never raises."""
+        """aiogram @dp.startup() hook. A plain restart is SILENT (a deploy is reported by CI, a crash
+        by the host monitor). The ops topic gets one warning only when this restart ate a scheduled
+        harvest slot, so the operator knows a catch-up run follows. SHORT_SHA is injected at image
+        BUILD time (.dockerignore excludes .git); ``tg_logger.send_alert`` no-ops when unconfigured
+        and never raises."""
         import os as _os
 
         from . import obs, serve, tg_logger
 
         short_sha = _os.environ.get("GIT_SHA", "unknown")
-        text = f"✅ jobhunter поднялся {short_sha}"
         try:
             missed = obs.missed_slot_note(
                 self.conn, hour=serve.HARVEST_HOUR, minute=serve.HARVEST_MINUTE,
                 tz=serve.resolve_schedule_tz(_os.environ.get("SCHEDULE_TZ")))
-            if missed:
-                text += "\n" + missed
-        except Exception as exc:  # noqa: BLE001 - the note is optional; the ping is not
+        except Exception as exc:  # noqa: BLE001 - the check is optional, never blocks startup
             print(f"[startup] missed-harvest check failed (ignored): {exc!r}", flush=True)
-        await tg_logger.send_log(text)
+            return
+        if missed:
+            await tg_logger.alert_warn(f"перезапуск {short_sha}: слот харвеста потерян", body=missed.replace("⚠️ ", "", 1))
 
     async def on_error(self, event) -> bool:  # noqa: ANN001
         """aiogram @dp.errors() global handler: report unhandled errors to ops.
@@ -875,8 +875,16 @@ class JobHunterBot:
         """
         from . import tg_logger
 
+        from . import ops_transient
+
         exc = getattr(event, "exception", event)
-        print(f"[error] unhandled handler exception: {exc!r}", flush=True)
+        print(f"[error] unhandled handler exception: {exc!r}", flush=True)   # full text: docker logs only
+        if isinstance(exc, BaseException) and ops_transient.is_transient(exc):
+            # a dropped connection is counted, one alert per burst (see ops_transient)
+            action = ops_transient.tracker().record(exc)
+            if action:
+                await tg_logger.send_alert(*action)
+            return True
         await tg_logger.send_error_log(exc)
         return True
 

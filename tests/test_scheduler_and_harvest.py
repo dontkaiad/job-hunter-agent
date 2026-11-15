@@ -289,9 +289,8 @@ class _FakeScheduler:
         self.added_jobs = []
 
     def add_job(self, func, *args, **kwargs):
-        # serve._amain adds the staleness watchdog as a SECOND job via
-        # serve.add_staleness_job(scheduler, ...). Record it so tests can assert
-        # the wiring without a real APScheduler.
+        # Record every extra job serve._amain registers (the once-a-day staleness watchdog used to
+        # be one; it is NOT scheduled any more) so tests can assert the wiring without APScheduler.
         self.added_jobs.append((func, kwargs.get("id")))
 
     def start(self):
@@ -364,6 +363,9 @@ def test_serve_amain_starts_scheduler_and_shuts_it_down_before_session_and_conn(
     assert "run" in events and "aclose" in events
     assert events.index("run") < events.index("aclose")
     assert closed["conn"] is True
+    # The 11:00 harvest-staleness job is off: the host monitor (heylark-infra monitor.sh) reads the
+    # same heartbeat row with the same 26 h threshold, and a second alert would only duplicate it.
+    assert "harvest_staleness" not in [jid for _, jid in fake_sched.added_jobs]
 
 
 def test_serve_amain_shuts_scheduler_down_even_on_error(pg_dsn, monkeypatch):
