@@ -54,6 +54,7 @@ Each transition has a **kind**:
 | T11 | `researched` | `drafted` | generate application draft | agent(LLM) — **deferred** (stub passes through) |
 | T12 | `drafted` | `sent` | human confirms + send happens | HITL-gated (network send **deferred**) |
 | T13 | `sent` | `closed` | finalize / archive | deterministic |
+| T29 | `extracted` | `rejected` | topic-gated vacancy (`extract_mode = heuristic:topic`) outside the scored sample: not scored, no score, journal reason `score skipped: topic gate, outside the sample` (T14–T28 — the post-send funnel and manual overrides — are in `job_hunter/states.py`) | deterministic |
 
 ### The `advance(item)` dispatcher
 

@@ -139,9 +139,50 @@ The "next data to read" turned out to contain real misses. Read-only on producti
 - **Shipped:** the ten words above (whole-word, case-insensitive; `ии` never inside a word) and a
   1500-character window (`scoring._AI_TOPIC_KEYWORDS`, `_TOPIC_PROBE_CHARS`), pinned by
   `tests/test_topic_prefilter.py` (every new word, `ии` inside words, window edge at 1500, old words
-  and off-topic posts unchanged, pipeline-level routing to the model extract). **Skipping the Haiku
-  scoring of topic-gated cards was not done:** the hit rate is 1.4 % on the unbiased window and the drop after
-  6 November is unexplained, so the shadow sample has to run on the fixed filter first.
+  and off-topic posts unchanged, pipeline-level routing to the model extract). Skipping the Haiku
+  scoring of topic-gated cards was deliberately left for the next step (below), after the filter fix.
+
+## Follow-up (2026-11-17, step 2): scoring of topic-gated cards becomes a sample
+
+With the filter fixed, the Haiku score of topic-gated cards is the largest recurring item left:
+494 of 808 Haiku scoring calls in 8 days went to cards with no AI/ML/LLM word (384 scored, 110
+parked as `insufficient`), about half of the weekly spend. Their scores almost never matter (0 of
+384 reached 40 in 8 days; 8 of 557 = 1.4 % since 17 October, 3 reached 50, all skipped by the
+operator), but they are also the only measurement of the gate's recall (the 100 % shadow copy
+scores them). So they are not dropped, they are **sampled**:
+
+- **Rule.** A card with `extract_mode = heuristic:topic` is scored only when a stable hash of its id
+  falls in `scoring.TOPIC_SCORE_SAMPLE_SHARE = 0.28`; the rest skip the model, the page fetch and
+  the park. Not 0 %: at 0 % the gate's recall would no longer be measurable, which is the reason
+  the gate was cheap to trust in the first place. Not 10 %: at 10 % the sample is about 40 scored
+  cards per 8 days, too few to see a rate near 1 %; at 28 % it is about 95 (the live 8 days:
+  113 sampled cards, 95 of them scored). The share can be changed or rolled back without a
+  code change: env `TOPIC_SCORE_SAMPLE_SHARE` plus a container restart (1 = score all as before, 0 = none).
+- **Stable, not random.** The decision is a SHA-256 of the id, so the same card gets the same
+  answer on every harvest and restart and a larger share only adds cards (tested, including across
+  processes with different `PYTHONHASHSEED`).
+- **What a skipped card is.** `extracted -> rejected` (new transition T29) with the journal reason
+  `score skipped: topic gate, outside the sample`, no score (`relevance_score` stays NULL), no
+  `scored` transition. It is not "score 0" and not "rejected by score", it is in no scored counter
+  (own counter `topic_score_skipped`), it is invisible to the score filters, the analytics
+  (`relevance_score >= 25`) and the golden-set frame (`select_frame` now excludes it), and the
+  dashboard already renders a NULL score as "no score". Retention is unchanged: kept 30 days by
+  `purge_expired_heuristic`, and the operator can still approve it (T26).
+- **What is not skipped.** Cards added by URL (`source_channel = manual`), cards already parked
+  (`defer_reason`), a run with no model client, and junk/duplicates (the free prefilter still comes
+  first and records them as before). Cards the filter dropped despite looking like real vacancies
+  behave exactly as before; only the Haiku score is skipped.
+- **Savings on live data (8 days, no API).** After the filter fix 377 topic-gated cards with
+  418 Haiku calls remain. At share 0.28: 113 cards sampled (30.0 %; 29.2 % on all 682 topic ids),
+  293 Haiku calls and 1 judge call skipped, at the real call prices from `llm_usage`
+  (Haiku $0.00593, Sonnet $0.01572) about **$1.53 a week**; 125 calls stay for measurement.
+  For comparison: share 0.10 would save $1.94, 0.25 $1.61, 0.30 $1.49 a week.
+- **What it costs in quality (estimate).** Cards outside the sample are not scored, so a real fit
+  among them is neither shown nor noticed: since 17 October about 3 shown cards among 557 scored
+  topic-gated ones (about 0.7 a week); the widened filter closes 15 of the 17 known miss patterns
+  and the sample leaves 28 % of the rest, so roughly one shown card per four months is expected to
+  be lost (all three recent ones were skipped by the operator anyway). The sample keeps measuring:
+  if sampled cards start reaching 40 at a visible rate, raise the share or the filter vocabulary.
 
 ## Cost
 
