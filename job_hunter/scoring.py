@@ -156,9 +156,20 @@ _AI_TOPIC_KEYWORDS = [
     "nlp", "rag", "prompt", "prompt engineering", "data science",
     "data scientist", "computer vision", "neural network",
     "искусственный интеллект", "машинное обучение", "нейросет",
+    # Added 2026-11-17 (Case 0005): 17 topic-gated vacancies that later scored >= 40 were
+    # all missed for vocabulary or window reasons. "agent(s)" is the biggest gap (11 of 17,
+    # mostly "agents in production" in hn_hiring); "ии" is the Russian AI acronym (only ever a
+    # whole word: the \b boundaries keep it out of "компании"/"решении"). Kept as plain
+    # words, not narrowed to "ai agent": narrowing lost 6 of the 17.
+    "agent", "agents", "agentic", "claude", "openai", "anthropic",
+    "ии", "llms", "transformers", "embeddings",
 ]
-# Length of the raw-text prefix probed (title is checked separately, in full).
-_TOPIC_PROBE_CHARS = 500
+# Length of the raw-text prefix probed (title is checked separately, in full). 500 -> 1500 on
+# 2026-11-17: hn_hiring posts open with a long company header, and the first old-list word sits
+# at 556-1824 chars in 7 of the 17 missed vacancies (5 of them within 1500). The whole text
+# was measured too: it catches no extra one of the 17 and passes 28 more cards in 8 days
+# than 1500 does.
+_TOPIC_PROBE_CHARS = 1500
 # \b-wrapped: short acronyms like "ai"/"ml"/"rag" are common substrings of
 # ordinary words ("email", "html", "average") and would false-positive
 # without word boundaries.
@@ -168,7 +179,7 @@ _AI_TOPIC_RE = re.compile(
 
 
 def topic_prefilter(raw_text: Optional[str], title: Optional[str] = None) -> PrefilterResult:
-    """Cheap AI/ML/LLM topic signal over RAW TEXT (title + a short prefix).
+    """Cheap AI/ML/LLM topic signal over RAW TEXT (title + the first 1500 characters).
 
     NOT a relevance judge — it is a recall-first keyword gate meant to catch
     only the OBVIOUS off-topic case (e.g. a frontend-only or plain-DevOps
