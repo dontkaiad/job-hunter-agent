@@ -99,12 +99,13 @@ def test_offer_not_reachable_before_interview():
 
 
 def test_expected_edge_count():
-    # T1..T28: T13..T21 are the post-send response funnel; T22..T26 are the
+    # T1..T29: T13..T21 are the post-send response funnel; T22..T26 are the
     # pre-send decline/re-approve edges; T27..T28 let approved/researched
-    # skip straight to sent when no отклик is generated.
-    assert len(S.TRANSITIONS) == 28
+    # skip straight to sent when no отклик is generated; T29 (extracted -> rejected) is a
+    # topic-gated vacancy outside the scored sample (not scored, no score).
+    assert len(S.TRANSITIONS) == 29
     names = {t.name for t in S.TRANSITIONS}
-    assert names == {f"T{i}" for i in range(1, 29)}
+    assert names == {f"T{i}" for i in range(1, 30)}
 
 
 def test_approved_and_researched_can_skip_draft_to_sent():

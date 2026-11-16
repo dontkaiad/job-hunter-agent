@@ -200,6 +200,31 @@ def topic_prefilter(raw_text: Optional[str], title: Optional[str] = None) -> Pre
     return PrefilterResult(False, "no AI/ML/LLM keyword in title/prefix")
 
 
+# Share of topic-gated vacancies (extract_mode ``heuristic:topic``) that still get the Haiku
+# score; the rest are not scored at all (pipeline._do_score). The sample is what keeps the
+# gate's recall measurable (Case 0005): scored topic cards feed the 100 % shadow copy.
+# Measured 2026-11-17: 0 of 384 reached 40 in 8 days, 8 of 557 (1.4 %) since 17 October.
+TOPIC_SCORE_SAMPLE_SHARE = 0.28
+
+
+def topic_score_in_sample(item_id: int, share: float) -> bool:
+    """Is this topic-gated vacancy in the scored sample? PURE and STABLE.
+
+    The decision is a hash of the item id, not a random draw: the same vacancy gets the same
+    answer on every harvest and every restart, so a card is never scored on one run and
+    skipped on the next, and a re-run of the harvest cannot change the sample. ``share``
+    >= 1 scores everything (the old behaviour: the rollback), <= 0 scores nothing.
+    """
+    if share >= 1.0:
+        return True
+    if share <= 0.0:
+        return False
+    import hashlib
+
+    digest = hashlib.sha256(f"topic-score-sample:{item_id}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") / 2 ** 64 < share
+
+
 def prefilter(extracted: ExtractResult, raw_text: Optional[str] = None) -> PrefilterResult:
     """LENIENT deterministic gate. Returns keep=True for anything plausible.
 

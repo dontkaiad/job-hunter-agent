@@ -130,6 +130,12 @@ def heuristic_line(stats: "pipeline.ScoreRunStats") -> str:
     return f"heuristic extract: kept {stats.heuristic_kept}, expired {stats.heuristic_purged}"
 
 
+def topic_score_line(stats: "pipeline.ScoreRunStats") -> str:
+    """Topic-gated vacancies: not scored (outside the sample) / scored as the sample. PURE.
+    A skipped one is not a score: it is in none of the scoring counters."""
+    return f"topic gate: score skipped {stats.topic_score_skipped}, scored as sample {stats.topic_score_sampled}"
+
+
 def geo_line(stats: "pipeline.ScoreRunStats") -> str:
     """The geo guard ops line: `geo cut N, geo? M`. PURE."""
     return f"geo cut {stats.geo_cut}, geo? {stats.geo_unknown}" + (
@@ -157,6 +163,7 @@ def parked_info_text(stats: "pipeline.ScoreRunStats") -> Optional[str]:
         or stats.fetch_failed or stats.denylisted or stats.duplicates
         or stats.extract_deferred or stats.extract_failed_final
         or stats.heuristic_kept or stats.heuristic_purged
+        or stats.topic_score_skipped or stats.topic_score_sampled
         or stats.geo_checked or stats.geo_purged
     ):
         return None
@@ -164,6 +171,8 @@ def parked_info_text(stats: "pipeline.ScoreRunStats") -> Optional[str]:
         ("\n" + extract_line(stats)) if (stats.extract_deferred or stats.extract_failed_final) else ""
     ) + (
         ("\n" + heuristic_line(stats)) if (stats.heuristic_kept or stats.heuristic_purged) else ""
+    ) + (
+        ("\n" + topic_score_line(stats)) if (stats.topic_score_skipped or stats.topic_score_sampled) else ""
     ) + (
         ("\n" + geo_line(stats) + (f", expired {stats.geo_purged}" if stats.geo_purged else ""))
         if (stats.geo_checked or stats.geo_purged) else ""

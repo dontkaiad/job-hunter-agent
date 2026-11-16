@@ -107,6 +107,10 @@ TRANSITIONS: List[Transition] = [
     # draft step, instead of forcing every item through T10->T11->T12.
     Transition("T27", APPROVED, SENT, KIND_HITL, DECISION_SEND),
     Transition("T28", RESEARCHED, SENT, KIND_HITL, DECISION_SEND),
+    # A topic-gated vacancy (extract_mode heuristic:topic) outside the scored sample is not scored: it goes
+    # straight to rejected, with no score and the journal reason "score skipped: topic gate, outside the
+    # sample" (pipeline.SKIP_REASON_TOPIC). Kept 30 days like the scored topic-gated ones.
+    Transition("T29", EXTRACTED, REJECTED, KIND_DETERMINISTIC),
 ]
 
 # Index: from_state -> list of outgoing transitions.

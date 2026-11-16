@@ -61,6 +61,10 @@ def select_frame(rows: Sequence[Dict[str, Any]], hard_ids: Set[int], restored_ur
     for r in sorted(rows, key=lambda r: r["id"]):
         if r["state"] in NOT_YET_SCORED:
             excl["not scored yet"] += 1
+        elif r["state"] == "rejected" and "relevance_score" in r and r["relevance_score"] is None:
+            # a topic-gated vacancy outside the scored sample (pipeline.SKIP_REASON_TOPIC): never scored,
+            # so it is not a frame member (scoring it would spend money on exactly the cards skipped)
+            excl["score skipped (topic gate, outside the sample)"] += 1
         elif (r["source_channel"] == "manual" and (r["created_at"] or "") >= RESTORED_FROM
               and r["source_link"] in restored_urls):
             excl["restored after the outage"] += 1
@@ -217,7 +221,7 @@ def run_frame(exclude_urls: Optional[str], workers: int, limit: Optional[int], m
     restored = set(u.strip() for u in open(exclude_urls) if u.strip()) if exclude_urls else set()
     rows = [dict(r) for r in ro.execute(
         "SELECT id, state, source_channel, source_link, raw_text, fetched_text, primary_url_key, created_at, "
-        "extracted_json FROM work_items").fetchall()]
+        "extracted_json, relevance_score FROM work_items").fetchall()]
     hard = {r["item_id"] for r in ro.execute(
         "SELECT item_id FROM state_transitions WHERE to_state='rejected' AND reason LIKE 'hard reject%%'").fetchall()}
     sel = select_frame(rows, hard, restored, cfg.link_only_min_chars)

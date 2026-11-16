@@ -1407,6 +1407,7 @@ def build_deps(cfg: Config) -> Deps:
         fetch_max_attempts=cfg.fetch_max_attempts,
         fetch_pause_s=0.5,
         topic_gate_enforce=cfg.topic_gate_enforce,
+        topic_score_sample_share=cfg.topic_score_sample_share,
     )
 
 

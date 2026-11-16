@@ -112,6 +112,10 @@ class ScoreRunStats:
     geo_unknown: int = 0              # UNKNOWN: surfaced as a normal card flagged "гео?"
     geo_purged: int = 0               # geo-cut vacancies expired after 30 days
     geo_failed: int = 0               # facts call failed: surfaced unchecked (never cut on an error)
+    # topic-gated vacancies (extract_mode heuristic:topic): NOT scored (outside the sample) / admitted to
+    # scoring as the sample. A skipped card is not a scored one: it is in none of the scoring counters.
+    topic_score_skipped: int = 0
+    topic_score_sampled: int = 0
 
 
 @dataclass
@@ -182,6 +186,20 @@ class Deps:
     # (heuristic extract only, no LLM call). Keep False until a few days of
     # dry-run logs confirm the false-positive rate on real traffic is low.
     topic_gate_enforce: bool = False
+    # Share of topic-gated vacancies (extract_mode heuristic:topic) that still get the Haiku score
+    # (scoring.topic_score_in_sample: a stable hash of the item id). 1.0 (default) = every one, the old
+    # behaviour, so a bare Deps(), the tests and add-by-URL are unchanged; build_deps passes
+    # cfg.topic_score_sample_share (0.28). The others are moved extracted -> rejected without a model
+    # call and WITHOUT a score (reason: SKIP_REASON_TOPIC).
+    topic_score_sample_share: float = 1.0
+
+
+# Journal reason of a topic-gated vacancy that was not scored (outside the sample). The prefix
+# "score skipped" is what reports filter on; the row is NOT a score of 0 and NOT "rejected by score".
+SKIP_REASON_TOPIC = "score skipped: topic gate, outside the sample"
+# Vacancies the operator adds by URL (add_by_url.MANUAL_SOURCE; asserted equal in the tests): a person
+# chose them, they are always scored.
+_MANUAL_SOURCE = "manual"
 
 
 @dataclass
@@ -541,6 +559,27 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
             conn, [pkey, item.final_url_key], item.id
         )
         dup_by = "vacancy URL"
+    if (
+        pf.keep and dup_id is None and deps.llm_client is not None
+        and item.extract_mode == "heuristic:topic" and item.defer_reason is None
+        and item.source_channel != _MANUAL_SOURCE
+    ):
+        # A topic-gated vacancy (no AI/ML/LLM word): scored only when it is in the stable sample, which
+        # keeps the gate's recall measurable (Case 0005); every other one skips the model, the fetch and
+        # the park, and says so in the journal. After the free prefilter/duplicate checks above, so those
+        # drops are still recorded exactly as before. Parked cards (defer_reason set) are left as they were.
+        if scoring.topic_score_in_sample(item.id, deps.topic_score_sample_share):
+            deps.score_stats.topic_score_sampled += 1
+        else:
+            deps.score_stats.topic_score_skipped += 1
+            print(f"[score] id={item.id} skipped (topic gate, outside the sample)", flush=True)
+            store.update_state(
+                conn, item.id, REJECTED,
+                from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
+                reason=SKIP_REASON_TOPIC,
+            )
+            return AdvanceResult("moved", item.id, item.state, REJECTED, "T29", SKIP_REASON_TOPIC,
+                                 extra={"score_skipped": True})
     fetched_text = item.fetched_text
     fetch_status = item.fetch_status
     if (

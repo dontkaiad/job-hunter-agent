@@ -10,6 +10,8 @@ import os
 from dataclasses import dataclass, field
 from typing import List, Optional, Set
 
+from .scoring import TOPIC_SCORE_SAMPLE_SHARE
+
 
 def _split_csv(value: str) -> List[str]:
     return [p.strip() for p in value.split(",") if p.strip()]
@@ -180,6 +182,11 @@ class Config:
     # the false-positive rate on real traffic before it can drop anything.
     topic_gate_enforce: bool = False
 
+    # Share of topic-gated vacancies that still get the Haiku score (scoring.topic_score_in_sample;
+    # the rest are skipped, "score skipped: topic gate, outside the sample"). TOPIC_SCORE_SAMPLE_SHARE=1
+    # scores every one of them again (the rollback), 0 none. Out-of-range / unparsable -> the default.
+    topic_score_sample_share: float = TOPIC_SCORE_SAMPLE_SHARE
+
     # --- Harvest quality: minimum score to persist a vacancy in work_items ---
     # Vacancies with relevance_score < min_persist_score are deleted after
     # scoring and never reach work_items in a permanent state. Set to 0 to
@@ -252,6 +259,15 @@ def _int_or_none(value: str) -> Optional[int]:
         return int(value)
     except ValueError:
         return None
+
+
+def _share_or_default(value: str, default: float) -> float:
+    """A share in [0, 1] from an env string; anything else (empty, text, out of range) -> default."""
+    try:
+        share = float((value or "").strip())
+    except ValueError:
+        return default
+    return share if 0.0 <= share <= 1.0 else default
 
 
 def load_config(env: Optional[dict] = None) -> Config:
@@ -352,5 +368,6 @@ def load_config(env: Optional[dict] = None) -> Config:
         ),
         hn_hiring_enabled=(get("HN_HIRING_ENABLED") or "false").lower() in ("1", "true", "yes"),
         topic_gate_enforce=(get("TOPIC_GATE_ENFORCE") or "false").lower() in ("1", "true", "yes"),
+        topic_score_sample_share=_share_or_default(get("TOPIC_SCORE_SAMPLE_SHARE") or "", TOPIC_SCORE_SAMPLE_SHARE),
         competencies_market_days=_int_or_none(get("COMPETENCIES_MARKET_DAYS")) or 30,
     )
