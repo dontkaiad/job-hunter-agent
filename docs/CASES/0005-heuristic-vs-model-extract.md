@@ -100,6 +100,49 @@ New scores, sorted: 8 ×11, 12, 15, 18 ×6, 28 ×2.
 The topic gate stays enforced. Whether it cuts real AI roles is now measurable from the
 new shadow kind; that is the next data to read.
 
+## Follow-up (2026-11-17): the gate's own gaps
+
+The "next data to read" turned out to contain real misses. Read-only on production
+(aggregates; the vacancy texts were not printed):
+
+- **17 topic-gated vacancies later scored >= 40** (12 of them >= 50, so they were shown; one
+  of those was sent as an application). The set is biased: rejected topic-gated rows are purged
+  after 30 days while rows a human touched stay, so every vacancy older than 17 October that is still
+  there is a hit. Unbiased, since 17 October: 8 of 557 scored (1.4 %) reached 40, 3 (0.5 %) reached 50, all
+  three skipped by the operator. From 6 November: 0 of 393. The earlier reading "0 of 384 in
+  8 days, upper bound 0.8 %" holds only for that window.
+- **Not a fixed defect.** The word list had not changed since its first commit (`8245364`,
+  2026-07-24), and the old filter would drop all 17 again today. Two causes: **vocabulary**, since
+  `agent(s)` (11 of the 17, mostly "agents in production" in hn_hiring), `claude` (5), the Russian
+  `ИИ` (2), `openai`, `llm(s)`, `transformers` were not in the list; and the **500-character
+  window**, since hn_hiring posts open with a long company header and the first list word sits at
+  556-1824 characters in 7 of the 17 (5 of them within 1500). By source: hn_hiring 8, @neurodromo 4, @job_python 2,
+  jobicy, @remote_ai_jobs, @evacuatejobs 1 each.
+- **Variants on the 432 topic-gated cards of the last 8 days** (the old filter drops every one of
+  them, so "extra" = cards that would now go to the model). The added weekly cost is the LLM
+  extract only (about $0.003 per card; Haiku scoring of topic-gated cards is already paid today):
+
+| Variant | Closes of 17 | Extra cards / week | Extra $ / week (now) | Extra $ / week if scoring of gated cards were skipped (extract + score, about $0.009 each) |
+|---|---|---|---|---|
+| old list, 500 chars (before) | 0 | 0 | 0 | 0 |
+| new words, 500 chars | 10 | 12 | 0.04 | 0.11 |
+| old words, 1500 chars | 5 | 34 | 0.11 | 0.31 |
+| **new words, 1500 chars (shipped)** | **15** | **54** | **0.17** | **0.49** |
+| new words, whole text | 15 | 79 | 0.25 | 0.72 |
+| `agent` narrowed (agentic / ai agent / llm agent / agent near an AI word), 1500 | 9 | 47 | 0.15 | 0.43 |
+
+  None of the extra cards of the last 8 days had scored 40 or more (39 under 25, 13 in 25-39, 10
+  unscored): the gain is recall on the rare real fit, paid for by about 54 more extracts a week.
+  Narrowing `agent` loses six of the fifteen and saves $0.02 a week, so it was not taken. The whole
+  text adds 28 cards per 8 days (about $0.08 a week) for no extra catch. The two still-missed
+  vacancies are posts of 114 and 236 characters with no vocabulary at all.
+- **Shipped:** the ten words above (whole-word, case-insensitive; `ии` never inside a word) and a
+  1500-character window (`scoring._AI_TOPIC_KEYWORDS`, `_TOPIC_PROBE_CHARS`), pinned by
+  `tests/test_topic_prefilter.py` (every new word, `ии` inside words, window edge at 1500, old words
+  and off-topic posts unchanged, pipeline-level routing to the model extract). **Skipping the Haiku
+  scoring of topic-gated cards was not done:** the hit rate is 1.4 % on the unbiased window and the drop after
+  6 November is unexplained, so the shadow sample has to run on the fixed filter first.
+
 ## Cost
 
 Measured from API usage (`llm_usage`, step `eval:reextract_shadow_check`): the shadow check, 21 extractions + 21 scorings on Haiku, **$0.188** (the pre-run estimate was $0.25). The repair itself (`reextract-unscored`, 75 Haiku extractions, `eval:reextract_unscored`) cost **$0.217**. Nothing else was spent.
