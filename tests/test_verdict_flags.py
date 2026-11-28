@@ -83,7 +83,7 @@ def test_salary_from_below_floor_not_set(lo, hi, mode):
 
 def test_geo_excluded():
     f = scoring.geo_excluded_flag(True, "must be EU-based", "remote", None)
-    assert (f.code, f.kind, f.text) == ("geo_excluded", scoring.FLAG_BLOCK, "Не берут из РФ: must be EU-based")
+    assert (f.code, f.kind, f.text) == ("geo_excluded", scoring.FLAG_SOFT, "Не берут из РФ: must be EU-based")
     assert "резидентство" in scoring.geo_excluded_flag(True, None, "remote", False).text
     for value in (False, None):
         assert scoring.geo_excluded_flag(value, "x", "remote", None) is None
@@ -93,6 +93,14 @@ def test_geo_excluded():
     ("office", None), ("hybrid", None), (None, None), ("remote", True), ("office", True)])
 def test_geo_excluded_only_for_remote_without_relocation(work_format, relocation):
     assert scoring.geo_excluded_flag(True, "x", work_format, relocation) is None
+
+
+def test_geo_excluded_alone_is_maybe_and_with_another_soft_flag_is_no():
+    base = {"title": "LLM Engineer", "work_format": "remote", "ru_excluded": True, "ru_excluded_requirement": "EU only"}
+    alone = _evaluate(base)
+    assert (alone.verdict, alone.reason) == ("maybe", "Не берут из РФ: EU only")
+    two = _evaluate({**base, "years_required_min": 6})
+    assert two.verdict == "no" and [f.code for f in two.flags] == ["geo_excluded", "years_gap"]
 
 
 # --- the 60 % line for a lower bound ---------------------------------------------

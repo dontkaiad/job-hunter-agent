@@ -437,13 +437,14 @@ def salary_from_below_floor_flag(salary_min, salary_max, currency, floor_rub, fl
 
 def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str], work_format: Optional[str],
                       relocation: Optional[bool]) -> Optional[Flag]:
-    """Only for a REMOTE role without relocation. The model's ``ru_excluded`` is its least reliable
-    answer (it reads office and relocation postings as exclusions), so code checks the two plainer
-    facts it reads well."""
+    """SOFT, and only for a REMOTE role without relocation. The model's ``ru_excluded`` is its least
+    reliable answer (it reads office, relocation and time-zone wording as exclusions): code checks the
+    two plainer facts it reads well, and the flag alone only makes a card «maybe». It was blocking;
+    a mini-eval on real postings got it right on 7 of 8 cards abroad, under the 9/10 bar for that."""
     if ru_excluded is not True or work_format != "remote" or relocation is True:
         return None
     what = requirement or "требуют резидентство или право на работу в другой стране"
-    return Flag("geo_excluded", FLAG_BLOCK, f"Не берут из РФ: {what}")
+    return Flag("geo_excluded", FLAG_SOFT, f"Не берут из РФ: {what}")
 
 
 def already_applied_flag(when) -> Optional[Flag]:

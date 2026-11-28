@@ -48,8 +48,8 @@ def evaluate(item_id: int, extracted: ExtractResult, extract_mode: Optional[str]
     found = [
         # order = priority of the main reason: blocking, soft, badges
         scoring.salary_below_floor_flag(*pay),
-        scoring.geo_excluded_flag(ex.ru_excluded, ex.ru_excluded_requirement, ex.work_format, ex.relocation),
         scoring.already_applied_flag(applied.at if applied else None),
+        scoring.geo_excluded_flag(ex.ru_excluded, ex.ru_excluded_requirement, ex.work_format, ex.relocation),
         scoring.years_gap_flag(ex.years_required_min, getattr(profile, "ai_years", None)),
         scoring.visa_unclear_flag(ex.work_format, abroad, ex.visa_sponsorship_explicit),
         scoring.previously_declined_flag(declined.at if declined else None, declined.reason if declined else None),
