@@ -1,0 +1,32 @@
+# CLAUDE.md
+
+Rules for anyone (a person or an assistant) working on this repository.
+
+## Private config: `config/profile.local.yaml`, `config/competencies.local.yaml`
+
+Both are gitignored, live on the developer machine and on the server, and are mounted into the
+containers. Git does not protect them: a copy over the server file destroys whatever only the server
+had, with no trace. This is how the geo guard lost its `eligibility` block and stayed silently off.
+
+- **Edit them ONLY in the local checkout. Never edit them directly on the server** (no `nano`, no
+  `>>`, no `sed` over ssh).
+- **Before ANY `scp` to the server, diff the server file against the local one.** `$VPS` is the ssh
+  target, `$APP_DIR` the repository directory on it:
+
+  ```sh
+  for f in profile.local.yaml competencies.local.yaml; do
+    echo "== $f"
+    ssh "$VPS" "cat $APP_DIR/config/$f" | diff - "config/$f"
+  done
+  ```
+
+  `<` lines exist only on the server (the copy would delete them), `>` lines only locally.
+- The only expected differences are the changes being shipped right now. **Anything else: STOP, show
+  the diff to the operator and wait.** No `scp` until they decide.
+- A matching sha256 after the copy proves the file arrived, not that nothing was lost. The diff comes
+  before the copy.
+- The diff prints private data: it stays in the terminal, never in an issue, a PR or a commit. This
+  repository is public.
+- The containers read these files at start: after a copy, `docker compose up -d --force-recreate`.
+
+A deploy checklist, wherever it is kept, has this diff as its own step before the copy step.
