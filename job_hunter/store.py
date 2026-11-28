@@ -17,12 +17,13 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, List, Mapping, Optional, Tuple
 
 import psycopg
 from psycopg.rows import dict_row
 
+from . import repeats
 from .clock import now_iso
 from .states import DISCOVERED, EXTRACTED, SCORED, SURFACED
 
@@ -1152,8 +1153,10 @@ def list_pipeline(
     remote / free-text ``q`` filtering is intentionally NOT done here (they need
     the parsed extracted_json blob) — the API layer applies them in Python.
 
-    Ordered by relevance_score DESC (NULLS LAST), then created_at DESC, so the
-    most relevant, most recent items come first. No writes, no commit.
+    Cards awaiting a decision (``surfaced``) come first so that ``limit`` can never
+    cut them off before the apply verdict has seen them; inside that, ordered by
+    relevance_score DESC (NULLS LAST), then created_at DESC. The verdict order of the
+    surfaced cards is applied in Python (verdict.sort_surfaced). No writes, no commit.
     """
     clauses: List[str] = []
     params: list = []
@@ -1188,10 +1191,34 @@ def list_pipeline(
     rows = conn.execute(
         "SELECT * FROM work_items"
         + where
-        + " ORDER BY relevance_score DESC NULLS LAST, created_at DESC LIMIT %s",
+        + " ORDER BY (state = 'surfaced') DESC, relevance_score DESC NULLS LAST, created_at DESC LIMIT %s",
         params,
     ).fetchall()
     return [WorkItem.from_row(r) for r in rows]
+
+
+def list_past_decisions(conn: psycopg.Connection, now: datetime) -> List[repeats.PastDecision]:
+    """The candidate's own applications and refusals within the repeat window (READ-ONLY).
+
+    Applied = a move to `sent`. Own «no» = «Отклонить» at the entry gate (`skipped`) or a decline
+    BEFORE sending; a `declined` after `sent` is the employer's answer, already covered by the
+    application. System moves (`rejected`) are not decisions."""
+    since = (now - timedelta(days=repeats.WINDOW_DAYS)).isoformat()
+    rows = conn.execute(
+        """
+        SELECT t.item_id, t.from_state, t.to_state, t.reason, t.created_at,
+               w.extracted_json, s.reasons AS chips
+          FROM state_transitions t
+          JOIN work_items w ON w.id = t.item_id
+          LEFT JOIN skip_reasons s ON s.item_id = t.item_id
+         WHERE t.created_at >= %s AND t.kind = 'hitl'
+           AND (t.to_state IN ('sent', 'skipped')
+                OR (t.to_state = 'declined' AND t.from_state IN ('approved', 'researched', 'drafted')))
+         ORDER BY t.id
+        """,
+        (since,),
+    ).fetchall()
+    return [repeats.from_row(r) for r in rows]
 
 
 # --- Per-channel ingestion watermark (channel_state) ------------------------

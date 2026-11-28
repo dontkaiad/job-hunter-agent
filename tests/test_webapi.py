@@ -147,6 +147,9 @@ def test_pipeline_shape(client, conn):
         "decline_reason",
         "geo_verdict",
         "geo_reason",
+        "verdict",
+        "verdict_reason",
+        "badges",
     }
     assert isinstance(it["id"], int)
     assert isinstance(it["score"], float)
@@ -576,7 +579,8 @@ def test_pipeline_minimal_extracted_json_missing_keys(client, conn):
 
     detail = client.get(f"/api/items/{item_id}").json()
     assert detail["benefits"] == []
-    assert detail["reasoning"] is None
+    # no stored model text: «Обоснование» is the code's verdict line alone (the card is still waiting)
+    assert detail["reasoning"] == "Откликаться: да — стоп-факторов нет"
     assert detail["draft"] is None
     assert detail["research"] is None
 
@@ -586,7 +590,8 @@ def test_pipeline_minimal_extracted_json_missing_keys(client, conn):
 
 def test_ordering_null_score_last(client, conn):
     """Rows with null relevance_score must appear AFTER scored rows (NULLS LAST)."""
-    _seed(conn, state=SURFACED, score=30.0, extracted=_extracted(company="Low"))
+    # all three share one apply verdict (a score under the threshold would move a row to the «no» group)
+    _seed(conn, state=SURFACED, score=60.0, extracted=_extracted(company="Low"))
     _seed(conn, state=SURFACED, score=None, extracted=_extracted(company="Null"))
     _seed(conn, state=SURFACED, score=90.0, extracted=_extracted(company="High"))
 

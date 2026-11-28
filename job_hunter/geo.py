@@ -72,6 +72,14 @@ def has_home_markets(elig: Optional[Eligibility]) -> bool:
     return bool(getattr(elig, "home_markets", None))
 
 
+def is_abroad(country: Optional[str], elig: Optional[Eligibility]) -> Optional[bool]:
+    """Is the country outside every home market? None when it cannot be told (no country stated,
+    or no home market configured). PURE."""
+    if not (country or "").strip() or not has_home_markets(elig):
+        return None
+    return _match_market(country, elig) is None
+
+
 # --- facts ----------------------------------------------------------------------
 
 @dataclass

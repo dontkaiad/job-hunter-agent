@@ -347,3 +347,167 @@ def remote_restriction_reject(
     fail-open-to-a-human posture as the salary/location guards above.
     """
     return bool(remote) and remote_location_restricted is True and relocation is not True
+
+
+# --- The apply verdict: flags over the score -----------------------------------
+# The score says how well a vacancy FITS; the verdict says whether to APPLY. It is computed by code
+# from stated facts and the candidate's own numbers (the model never decides it). One pure function
+# per flag; each returns a Flag or None. An unknown fact never sets a flag.
+
+VERDICT_YES, VERDICT_MAYBE, VERDICT_NO = "yes", "maybe", "no"
+VERDICT_RANK = {VERDICT_YES: 0, VERDICT_MAYBE: 1, VERDICT_NO: 2}
+
+FLAG_BLOCK = "block"        # any one -> no
+FLAG_SOFT = "soft"          # one -> maybe, SOFT_FLAGS_FOR_NO or more -> no
+FLAG_BADGE = "badge"        # shown, never counted
+
+SOFT_FLAGS_FOR_NO = 2
+YEARS_GAP_TOLERANCE = 1     # a posting may ask for this many years more than the candidate has
+TRAVEL_BADGE_PCT = 30
+
+_CURRENCY_ALIASES = {"₽": "RUB", "RUR": "RUB", "€": "EUR"}
+_CURRENCY_SIGNS = {"RUB": "₽", "EUR": "€"}
+
+
+@dataclass(frozen=True)
+class Flag:
+    code: str
+    kind: str       # FLAG_BLOCK | FLAG_SOFT | FLAG_BADGE
+    text: str
+
+
+def _money(amount: float, currency: str) -> str:
+    return f"{amount:,.0f}".replace(",", " ") + f" {_CURRENCY_SIGNS[currency]}"
+
+
+def _comparable_pay(amount, currency, floor_rub, floor_eur, extract_mode):
+    """(monthly amount, floor, currency) when this figure may be compared with a floor, else None.
+
+    Only RUB and EUR, each against its own floor: nothing is converted. A yearly figure is read as
+    monthly through the market benchmark's thresholds; hourly rates and garbage are unknown. Amounts
+    from the heuristic (regex) extractor are never used."""
+    from .market_worth import monthly_top_rub
+
+    if amount is None or (extract_mode or "").startswith("heuristic"):
+        return None
+    cur = (currency or "").upper().strip()
+    cur = _CURRENCY_ALIASES.get(cur, cur)
+    floor = {"RUB": floor_rub, "EUR": floor_eur}.get(cur)
+    if not floor:
+        return None
+    # The identity "conversion" keeps a EUR figure in EUR: only the period rules are wanted here.
+    monthly = monthly_top_rub(None, amount, cur, lambda value, _currency: value)
+    return None if monthly is None else (monthly, floor, cur)
+
+
+def salary_below_floor_flag(salary_min, salary_max, currency, floor_rub, floor_eur, extract_mode) -> Optional[Flag]:
+    """BLOCKING: the top of the range (a single amount has min == max) is below the floor."""
+    pay = _comparable_pay(salary_max, currency, floor_rub, floor_eur, extract_mode)
+    if pay is None or pay[0] >= pay[1]:
+        return None
+    monthly, floor, cur = pay
+    return Flag("salary_below_floor", FLAG_BLOCK,
+                f"Зарплата {_money(monthly, cur)} ниже твоего порога {_money(floor, cur)}")
+
+
+def salary_from_below_floor_flag(salary_min, salary_max, currency, floor_rub, floor_eur,
+                                 extract_mode) -> Optional[Flag]:
+    """SOFT: only a lower bound is stated and it is below the floor (the top may clear it)."""
+    if salary_max is not None:
+        return None
+    pay = _comparable_pay(salary_min, currency, floor_rub, floor_eur, extract_mode)
+    if pay is None or pay[0] >= pay[1]:
+        return None
+    monthly, floor, cur = pay
+    return Flag("salary_from_below_floor", FLAG_SOFT,
+                f"Вилка от {_money(monthly, cur)}, верх не указан, порог {_money(floor, cur)}")
+
+
+def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str]) -> Optional[Flag]:
+    if ru_excluded is not True:
+        return None
+    what = requirement or "требуют резидентство или право на работу в другой стране"
+    return Flag("geo_excluded", FLAG_BLOCK, f"Не берут из РФ: {what}")
+
+
+def already_applied_flag(when) -> Optional[Flag]:
+    """``when``: the datetime of an earlier application to the same vacancy (repeats.py)."""
+    if when is None:
+        return None
+    return Flag("already_applied", FLAG_BLOCK, f"Откликалась {when:%d.%m}")
+
+
+def years_gap_flag(years_required_min: Optional[int], ai_years: Optional[float]) -> Optional[Flag]:
+    """Compared with the AI experience, not the total IT one."""
+    if years_required_min is None or ai_years is None or years_required_min <= ai_years + YEARS_GAP_TOLERANCE:
+        return None
+    return Flag("years_gap", FLAG_SOFT, f"Просят {years_required_min}+ лет, у тебя {ai_years:g}")
+
+
+def visa_unclear_flag(work_format: Optional[str], abroad: Optional[bool],
+                      visa_sponsorship_explicit: Optional[bool]) -> Optional[Flag]:
+    """Office / hybrid abroad without an explicit visa or work-permit offer. ``abroad``: geo.is_abroad."""
+    if work_format not in ("office", "hybrid") or abroad is not True or visa_sponsorship_explicit is True:
+        return None
+    return Flag("visa_unclear", FLAG_SOFT, "Про визу не сказано")
+
+
+def previously_declined_flag(when, reason: Optional[str]) -> Optional[Flag]:
+    if when is None:
+        return None
+    text = f"Отклоняла {when:%d.%m}"
+    return Flag("previously_declined", FLAG_SOFT, f"{text}: {reason}" if reason else text)
+
+
+def part_time_badge(employment: Optional[str]) -> Optional[Flag]:
+    return Flag("part_time", FLAG_BADGE, "Part-time") if employment == "part" else None
+
+
+def travel_badge(travel_pct: Optional[int]) -> Optional[Flag]:
+    if travel_pct is None or travel_pct < TRAVEL_BADGE_PCT:
+        return None
+    return Flag("travel", FLAG_BADGE, f"Командировки до {travel_pct}%")
+
+
+_SENIOR_LEAD_RE = re.compile(
+    r"(?<!\w)(senior|sr\.|lead|team ?lead|tech ?lead|ведущ\w*|старш\w*|синьор\w*|сеньор\w*|"
+    r"тимлид\w*|техлид\w*|лид)(?!\w)",
+    re.I,
+)
+
+
+def grade_by_requirements(title: Optional[str], seniority: Optional[str], years_required_min: Optional[int],
+                          manages_people: Optional[bool], ai_years: Optional[float]) -> bool:
+    """A senior / lead LABEL over requirements within reach: the score prompt must not penalise the
+    label (llm.build_score_system). Needs a stated number of years: nothing is assumed."""
+    if years_required_min is None or ai_years is None or manages_people is True:
+        return False
+    if years_required_min > ai_years + YEARS_GAP_TOLERANCE:
+        return False
+    return bool(_SENIOR_LEAD_RE.search(f"{title or ''} {seniority or ''}"))
+
+
+def compute_verdict(flags, score: Optional[float], threshold: float):
+    """(verdict, main reason). PURE.
+
+    no: any blocking flag, SOFT_FLAGS_FOR_NO or more soft ones, or a score below the surface
+    threshold (an unscored card is not "below"). maybe: exactly one soft flag. yes: the rest.
+    The reason is the first of: blocking flag, soft flag, score."""
+    blocking = [f for f in flags if f.kind == FLAG_BLOCK]
+    soft = [f for f in flags if f.kind == FLAG_SOFT]
+    low = score is not None and clamp_score(score) < threshold
+    if blocking or len(soft) >= SOFT_FLAGS_FOR_NO or low:
+        verdict = VERDICT_NO
+    elif soft:
+        verdict = VERDICT_MAYBE
+    else:
+        verdict = VERDICT_YES
+    if blocking:
+        reason = blocking[0].text
+    elif soft:
+        reason = soft[0].text
+    elif low:
+        reason = f"скор {clamp_score(score)} ниже порога {threshold:g}"
+    else:
+        reason = "стоп-факторов нет"
+    return verdict, reason

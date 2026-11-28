@@ -1,0 +1,33 @@
+{
+  "_note": "Invented postings and companies. Each keeps only the features of a real case that the apply verdict reads; 'extract' is the answer the fake extractor returns, 'score' the fake judge's score.",
+  "low_salary": {
+    "raw_text": "Examplesoft ищет Python-разработчика (middle) на проект с AI-агентами. Удалёнка. Зарплата около 110 000 рублей в месяц. Стек: Python, LLM, агенты. Контакт: @example_hr",
+    "score": 78,
+    "extract": {
+      "title": "Python Developer (middle), AI agents", "company": "Examplesoft", "stack": ["python", "llm", "agents"],
+      "seniority": "middle", "salary_min": 110000, "salary_max": 110000, "currency": "RUB", "remote": true,
+      "years_required_min": null, "employment": null, "travel_pct": null, "visa_sponsorship_explicit": null,
+      "manages_people": null, "ru_excluded": null, "ru_excluded_requirement": null, "work_format": "remote", "job_country": null
+    }
+  },
+  "abroad_senior_experience": {
+    "raw_text": "Samplecorp is hiring a Forward Deployed Engineer for our AI platform team in Dublin. You need 5+ years of engineering experience in customer-facing roles. Hybrid: three days a week in the office. Up to 50% travel. Relocation assistance is available.",
+    "score": 72,
+    "extract": {
+      "title": "Forward Deployed Engineer", "company": "Samplecorp", "stack": ["python", "llm"], "seniority": null,
+      "salary_min": null, "salary_max": null, "currency": null, "remote": true, "relocation": true, "location": "Dublin",
+      "years_required_min": 5, "employment": "full", "travel_pct": 50, "visa_sponsorship_explicit": null,
+      "manages_people": false, "ru_excluded": null, "ru_excluded_requirement": null, "work_format": "hybrid", "job_country": "Ireland"
+    }
+  },
+  "lead_title_reachable": {
+    "raw_text": "Фикстех: AI Solutions Architect (Tech Lead / Senior). Нужно 3+ года работы с LLM, общение с клиентами, техническое лидерство без найма. Можно part-time, от 260 000 рублей. Удалёнка. Контакт: @example_lead",
+    "score": 52,
+    "extract": {
+      "title": "AI Solutions Architect (Tech Lead / Senior)", "company": "Фикстех", "stack": ["llm", "python", "architecture"],
+      "seniority": "lead", "salary_min": 260000, "salary_max": null, "currency": "RUB", "remote": true,
+      "years_required_min": 3, "employment": "part", "travel_pct": null, "visa_sponsorship_explicit": null,
+      "manages_people": false, "ru_excluded": null, "ru_excluded_requirement": null, "work_format": "remote", "job_country": null
+    }
+  }
+}

@@ -850,6 +850,42 @@ h1::before {
   font-weight: 500;
   color: var(--ink);
 }
+
+/* apply verdict */
+.row-verdict-no td {
+  opacity: 0.45;
+}
+.row-verdict-no:hover td,
+.row-verdict-no.row-selected td {
+  opacity: 0.85;
+}
+.verdict,
+.verdict-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.verdict-yes {
+  color: var(--teal-bri);
+  border-color: var(--teal-dim);
+}
+.verdict-maybe {
+  color: var(--khaki);
+  border-color: var(--khaki-dim);
+}
+.verdict-no {
+  color: var(--ox-bri);
+  border-color: var(--ox);
+}
+.verdict-badge {
+  color: var(--ink-2);
+}
 .cell-company {
   max-width: 160px;
   overflow: hidden;

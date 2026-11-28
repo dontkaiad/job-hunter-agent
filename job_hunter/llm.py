@@ -432,6 +432,33 @@ EXTRACT_SYSTEM = (
     "'Санкт-Петербург'; #Регионы -> 'Регионы'. Set the location field.\n"
     "- SENIORITY from hashtags: #junior/#джун -> junior; #middle/#миддл -> "
     "middle; #senior/#синьор -> senior; #lead/#тимлид -> lead.\n"
+    "SALARY AMOUNTS: a single stated amount ('120k', '~120 000') -> salary_min = "
+    "salary_max = that amount; 'from X' / 'от X' -> salary_min only; 'up to Y' / "
+    "'до Y' -> salary_max only. An amount stated for part-time work is still the "
+    "salary.\n"
+    "REQUIREMENTS AND TERMS: report only what the post STATES; when it does not "
+    "say, use null. Never guess or infer.\n"
+    "- years_required_min: the minimum years of experience REQUIRED ('от 3 лет' "
+    "-> 3, '5+ years' -> 5, '3-5 years' -> 3); a nice-to-have number does not "
+    "count; with several required numbers take the largest.\n"
+    "- employment: 'part' when part-time is offered (also as one of the options); "
+    "'contract' for a fixed-term, contractor or project engagement; 'full' when "
+    "full-time is stated.\n"
+    "- travel_pct: business travel in percent, only when a number is stated.\n"
+    "- visa_sponsorship_explicit: true ONLY when visa or work-permit sponsorship "
+    "/ support is named; false only when the post says there is none; "
+    "'relocation assistance' without the words visa or work permit -> null.\n"
+    "- manages_people: true when the duties include hiring, performance reviews "
+    "or managing people as their manager; mentoring or technical leadership "
+    "without that -> false; null when the duties do not tell.\n"
+    "- ru_excluded: true when a remote role requires residency or the right to "
+    "work in a region or country other than Russia (EU, US, a named country), or "
+    "explicitly excludes candidates from Russia; false when it explicitly takes "
+    "them or works from anywhere; otherwise null. ru_excluded_requirement: when "
+    "true, that requirement as a short quote from the post.\n"
+    "- work_format: 'office', 'hybrid' or 'remote' as stated.\n"
+    "- job_country: the country of the job / office as an English name, only when "
+    "stated or made explicit by a named city.\n"
     "BENEFITS (display only): extract a SHORT list of perks / conditions the "
     "company offers, read from a «Что мы предлагаем» / «Мы предлагаем» / «We "
     "offer» / benefits section, the HASHTAGS, and the body. Recognize items like "
@@ -462,6 +489,15 @@ def build_extract_prompt(raw_text: str, source_channel: str, source_link: Option
         "contact_type": "dm|form|link|null",
         "contact": "string|null (recruiter contact from the post BODY, not the channel)",
         "benefits": ["short perk/condition labels in the post's language, e.g. ДМС, обучение, помощь с релокацией; [] if none"],
+        "years_required_min": "int|null",
+        "employment": "full|part|contract|null",
+        "travel_pct": "int|null",
+        "visa_sponsorship_explicit": "true|false|null",
+        "manages_people": "true|false|null",
+        "ru_excluded": "true|false|null",
+        "ru_excluded_requirement": "string|null",
+        "work_format": "office|hybrid|remote|null",
+        "job_country": "string|null",
     }
     return (
         f"source_channel (DO NOT use as contact): {source_channel}\n"
@@ -736,7 +772,19 @@ def _low_fit_extra(profile: Profile) -> str:
     return "".join(f"{x}; " for x in (getattr(profile, "score_low_fit_extra", None) or ()))
 
 
-def build_score_system(profile: Profile, tool: bool = False, version: str = "v1") -> str:
+# The one rubric line swapped for a vacancy whose senior / lead LABEL sits over requirements within
+# reach (scoring.grade_by_requirements). Every other vacancy gets the scaffold byte for byte.
+_LEAD_LINE = "lead / management -> not a fit."
+_GRADE_BY_REQUIREMENTS_LINE = (
+    "management of people -> not a fit. THIS posting is labelled senior / lead, but the years it "
+    "requires are within the candidate's reach and it has no people management: do NOT lower the "
+    "score for the senior / lead title or wording (this overrides the grade preference above for "
+    "the label only); judge the responsibilities and requirements."
+)
+
+
+def build_score_system(profile: Profile, tool: bool = False, version: str = "v1",
+                       grade_by_requirements: bool = False) -> str:
     """Render the full SCORE system prompt from the loaded profile. PURE.
 
     The JUDGE instructions + RUBRIC structure + OUTPUT FORMAT live in
@@ -756,6 +804,9 @@ def build_score_system(profile: Profile, tool: bool = False, version: str = "v1"
         .replace("{calibration_block}",
                  _build_calibration_block_v2(profile) if v2 else _build_calibration_block(profile))
     )
+    if grade_by_requirements:
+        assert _LEAD_LINE in system
+        system = system.replace(_LEAD_LINE, _GRADE_BY_REQUIREMENTS_LINE, 1)
     if tool:
         assert _SCORE_JSON_TAIL in system
         system = system.replace(_SCORE_JSON_TAIL, _SCORE_TOOL_TAIL)
@@ -1308,6 +1359,7 @@ def llm_score(
     profile: Optional[Profile] = None,
     fetched_text: Optional[str] = None,
     prompt_version: str = "v1",
+    grade_by_requirements: bool = False,
 ) -> Dict[str, Any]:
     """Rubric relevance score -> routed to the judgment (Sonnet) model.
 
@@ -1321,7 +1373,8 @@ def llm_score(
     use_tool = hasattr(client, "complete_tool")
     if use_tool:
         # Production path: forced tool call -> schema-shaped object, no prose.
-        system = build_score_system(profile or example_profile(), tool=True, version=prompt_version)
+        system = build_score_system(profile or example_profile(), tool=True, version=prompt_version,
+                                    grade_by_requirements=grade_by_requirements)
         data = client.complete_tool(
             system,
             build_score_prompt(extracted, raw_text, fetched_text),
@@ -1332,8 +1385,8 @@ def llm_score(
             temperature=SCORE_TEMPERATURE,
         )
         return parse_score_tool_input(data)
-    system = (build_score_system(profile, version=prompt_version) if profile is not None
-              else build_score_system(example_profile(), version=prompt_version))
+    system = build_score_system(profile or example_profile(), version=prompt_version,
+                                grade_by_requirements=grade_by_requirements)
     text = client.complete(
         system,
         build_score_prompt(extracted, raw_text, fetched_text),
@@ -1343,6 +1396,28 @@ def llm_score(
         temperature=SCORE_TEMPERATURE,
     )
     return parse_score_response(text)
+
+
+HIGHLIGHT_SYSTEM = (
+    "A candidate is about to apply to the job posting below. Write ONE short sentence in Russian "
+    "(at most 25 words): which part of the candidate's REAL experience to emphasise for THIS posting. "
+    "Use ONLY items from the HANDS-ON list. Never claim anything else, no numbers or years that are "
+    "not in the list. Output the sentence only: no label, no quotes, no list."
+)
+HIGHLIGHT_MAX_TOKENS = 150
+
+
+@_labelled("highlight")
+def llm_highlight(client: LLMClient, extracted: ExtractResult, raw_text: str, profile: Profile,
+                  model: str = CHEAP_MODEL) -> str:
+    """The «Что подчеркнуть» line of a card whose verdict is «yes» (one cheap call). The verdict is
+    already decided by code; this only words the advice."""
+    never = (f"\n\nNEVER CLAIM:\n{_render_bullets(profile.never_claim)}" if profile.never_claim else "")
+    user = (f"HANDS-ON:\n{_render_bullets(profile.hands_on)}{never}\n\n"
+            f"POSTING: {extracted.title}\n{raw_text}")
+    text = client.complete(HIGHLIGHT_SYSTEM, user, max_tokens=HIGHLIGHT_MAX_TOKENS, model=model,
+                           cache_system=False)
+    return " ".join((text or "").split()).strip("«»\"' ")
 
 
 @_labelled("research")

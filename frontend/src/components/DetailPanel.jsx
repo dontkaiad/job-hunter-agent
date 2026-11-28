@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { api } from "../api.js";
-import { actionsForStatus, REJECT_CHIPS, salaryText } from "../lib.js";
+import { actionsForStatus, REJECT_CHIPS, salaryText, VERDICT_LABELS } from "../lib.js";
 
 // Side panel showing one item's full detail (GET /api/items/:id) plus the
 // per-state action buttons (POST /api/items/:id/<action>). On a successful
@@ -120,6 +120,17 @@ export default function DetailPanel({ itemId, onClose, onUpdated }) {
             Статус: <strong>{detail.status}</strong>
             {detail.score != null && <span> · score {detail.score}</span>}
           </div>
+
+          {/* Visible without opening the collapsed «Обоснование» */}
+          {detail.verdict && (
+            <div className="detail-field">
+              <span className="detail-label">Откликаться</span>
+              <span>
+                <span className={`verdict verdict-${detail.verdict}`}>{VERDICT_LABELS[detail.verdict]}</span>
+                {" "}{detail.verdict_reason}
+              </span>
+            </div>
+          )}
 
           <DetailField label="Вакансия" value={detail.title} />
           <DetailField label="Компания" value={detail.company} />

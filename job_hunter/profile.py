@@ -77,6 +77,9 @@ class Profile:
     location_priority: List[str] = field(default_factory=list)
     gender: str = "unspecified"
     salary_floor_eur: float = 1000.0
+    # Apply verdict (verdict.py). None / empty = the corresponding flags are never set.
+    salary_floor_rub: Optional[float] = None
+    years_experience: Dict[str, float] = field(default_factory=dict)   # {"it": n, "ai": n}
     draft_signature: DraftSignature = field(default_factory=DraftSignature)
     draft_intro: DraftIntro = field(default_factory=DraftIntro)
     # Candidate eligibility constraints (private; see job_hunter/geo.py). Empty by default.
@@ -94,6 +97,26 @@ class Profile:
     market_benchmark_sources: List[str] = field(default_factory=list)
     # The path the profile was loaded from (None when built directly).
     source_path: Optional[str] = None
+
+    @property
+    def ai_years(self) -> Optional[float]:
+        """Years of AI experience: what a posting's required years are compared with."""
+        return self.years_experience.get("ai")
+
+
+def _as_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_years(value: Any) -> Dict[str, float]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(k): n for k, n in ((k, _as_number(v)) for k, v in value.items()) if n is not None}
 
 
 def _as_str(value: Any) -> str:
@@ -183,6 +206,8 @@ def parse_profile(data: Mapping[str, Any], source_path: Optional[str] = None) ->
         location_priority=_as_list(data.get("location_priority")),
         gender=gender,
         salary_floor_eur=floor,
+        salary_floor_rub=_as_number(data.get("salary_floor_rub")),
+        years_experience=_as_years(data.get("years_experience")),
         draft_signature=sig,
         draft_intro=intro,
         eligibility=_parse_eligibility(data.get("eligibility")),

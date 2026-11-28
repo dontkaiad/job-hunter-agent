@@ -78,6 +78,12 @@ gender: unspecified
 # at/above this; postings whose salary top is below it are hard-rejected.
 # This is a GENERIC placeholder — set your own in profile.local.yaml.
 salary_floor_eur: 1000
+# The same floor for postings paid in roubles, gross per month. Read by the apply verdict only: a
+# salary top (or single amount) below it makes the verdict "no". Omit = rouble salaries are not flagged.
+salary_floor_rub: 100000
+# Years of experience, for the apply verdict: a posting that asks for more than `ai` + 1 years is flagged.
+# Omit = no such flag and no grade_by_requirements adjustment. Fictional numbers.
+years_experience: {it: 3, ai: 1}
 
 # Geo guard constraints (job_hunter/geo.py). GEO_GUARD is on by default and needs at least one home
 # market: without it nothing is checked, and the service logs an ERROR and sends an ops alert at start.

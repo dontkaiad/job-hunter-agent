@@ -62,8 +62,11 @@ from . import skip_reasons as skip_reasons_mod
 from . import store
 from . import tg_auth
 from . import vacancy_fetch
+from . import verdict as verdict_mod
+from .clock import now_utc
 from .config import Config, load_config
-from .pipeline import REASONING_KEY, Deps
+from .pipeline import HIGHLIGHT_KEY, REASONING_KEY, Deps
+from .profile import Profile, load_profile
 from .schema_extract import ExtractResult, from_dict
 from .states import (
     APPROVED,
@@ -116,6 +119,11 @@ class PipelineItem(BaseModel):
     decline_reason: Optional[str] = None  # reason from state_transitions for declined items
     geo_verdict: Optional[str] = None  # eligible | ineligible | unknown | None (guard did not run)
     geo_reason: Optional[str] = None
+    # Apply verdict (verdict.py), computed at read time and only while the decision is open
+    # (surfaced / backlog): yes | maybe | no, its main reason, and the marks shown in the row.
+    verdict: Optional[str] = None
+    verdict_reason: Optional[str] = None
+    badges: List[str] = []
 
 
 class Transition(BaseModel):
@@ -155,6 +163,9 @@ class ItemDetail(BaseModel):
     history: List[Transition] = []
     geo_verdict: Optional[str] = None
     geo_reason: Optional[str] = None
+    verdict: Optional[str] = None           # as in PipelineItem
+    verdict_reason: Optional[str] = None
+    badges: List[str] = []
 
 
 class AddRequest(BaseModel):
@@ -232,6 +243,19 @@ def _parse_extracted(raw_json: Optional[str]) -> tuple:
 def get_config() -> Config:
     """Resolve the runtime Config (DATABASE_URL etc.). Overridable in tests."""
     return load_config()
+
+
+def get_profile() -> Profile:
+    """The candidate profile the apply verdict compares vacancies with. Overridable in tests."""
+    return load_profile()
+
+
+def _verdict_of(item, ex: ExtractResult, profile, history, now, threshold) -> Optional[verdict_mod.Verdict]:
+    """The apply verdict of one row, or None when the decision is no longer open."""
+    if item.state not in verdict_mod.PENDING_STATES:
+        return None
+    return verdict_mod.evaluate(item.id, ex, item.extract_mode, item.relevance_score, profile,
+                                history, now, threshold)
 
 
 def get_conn(config: Config = Depends(get_config)) -> Iterator[psycopg.Connection]:
@@ -406,6 +430,8 @@ def get_pipeline(
     ),
     conn: psycopg.Connection = Depends(get_conn),
     fx: fx_mod.FxRates = Depends(get_fx),
+    profile: Profile = Depends(get_profile),
+    config: Config = Depends(get_config),
 ) -> List[PipelineItem]:
     """Flat pipeline list for the dashboard table/lanes. READ-ONLY.
 
@@ -445,6 +471,9 @@ def get_pipeline(
         decline_reasons = {r["item_id"]: r["reason"] for r in rows}
 
     out: List[PipelineItem] = []
+    now = now_utc()
+    history = (store.list_past_decisions(conn, now)
+               if any(it.state in verdict_mod.PENDING_STATES for it in items) else [])
     for item in items:
         ex, _ = _parse_extracted(item.extracted_json)
 
@@ -460,8 +489,12 @@ def get_pipeline(
             if q_lower not in haystack:
                 continue
 
+        v = _verdict_of(item, ex, profile, history, now, config.surface_threshold)
         out.append(
             PipelineItem(
+                verdict=v.verdict if v else None,
+                verdict_reason=v.reason if v else None,
+                badges=v.badges if v else [],
                 id=item.id,
                 score=item.relevance_score,  # authoritative column
                 company=ex.company,
@@ -482,13 +515,17 @@ def get_pipeline(
                 geo_reason=item.geo_reason,
             )
         )
-    return out
+    # Cards awaiting a decision: yes, maybe, no, by score inside a group. Nothing is hidden.
+    return verdict_mod.sort_surfaced(out, state=lambda p: p.status, verdict_of=lambda p: p.verdict,
+                                     score=lambda p: p.score)
 
 
 def _build_item_detail(
     conn: psycopg.Connection,
     item: store.WorkItem,
     fx: Optional[fx_mod.FxRates],
+    profile: Optional[Profile] = None,
+    config: Optional[Config] = None,
 ) -> ItemDetail:
     """Serialize a WorkItem into the full ItemDetail (the #3 detail shape).
 
@@ -501,6 +538,14 @@ def _build_item_detail(
     ex, data = _parse_extracted(item.extracted_json)
 
     reasoning = data.get(REASONING_KEY)
+    v = None
+    if item.state in verdict_mod.PENDING_STATES:
+        now = now_utc()
+        v = _verdict_of(item, ex, profile or get_profile(), store.list_past_decisions(conn, now), now,
+                        (config or get_config()).surface_threshold)
+        # «Обоснование»: the code's verdict line first, the stored model text, then the flags.
+        reasoning = verdict_mod.compose_reasoning(
+            v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY))
     draft = data.get("draft")
     research = data.get("research")
 
@@ -517,6 +562,9 @@ def _build_item_detail(
     ]
 
     return ItemDetail(
+        verdict=v.verdict if v else None,
+        verdict_reason=v.reason if v else None,
+        badges=v.badges if v else [],
         id=item.id,
         status=item.state,
         score=item.relevance_score,
@@ -555,13 +603,15 @@ def get_item_detail(
     item_id: int,
     conn: psycopg.Connection = Depends(get_conn),
     fx: fx_mod.FxRates = Depends(get_fx),
+    profile: Profile = Depends(get_profile),
+    config: Config = Depends(get_config),
 ) -> ItemDetail:
     """Full detail for one item incl. reasoning, draft, research and the state
     transition history. READ-ONLY. 404 when the id does not exist."""
     item = store.get_item(conn, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail=f"work item {item_id} not found")
-    return _build_item_detail(conn, item, fx)
+    return _build_item_detail(conn, item, fx, profile, config)
 
 
 # --- WRITE / action endpoints (issue #4) ------------------------------------

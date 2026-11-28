@@ -24,11 +24,13 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import agents, geo, scoring, store, vacancy_fetch, vacancy_url
+from . import verdict as verdict_mod
 from .extract import extract as heuristic_extract
+from .clock import now_utc
 from .extract import reconcile as reconcile_extract
 from .fx import FxRates
 from .llm import (
-    CHEAP_MODEL, JUDGE_MODEL, InsufficientContent, LLMClient, llm_extract, llm_score,
+    CHEAP_MODEL, JUDGE_MODEL, InsufficientContent, LLMClient, llm_extract, llm_highlight, llm_score,
 )
 from .profile import Profile, example_profile
 from .schema_extract import ExtractResult, from_dict, serialize
@@ -192,6 +194,9 @@ class Deps:
     # cfg.topic_score_sample_share (0.28). The others are moved extracted -> rejected without a model
     # call and WITHOUT a score (reason: SKIP_REASON_TOPIC).
     topic_score_sample_share: float = 1.0
+    # One cheap call for the «Что подчеркнуть» line of a card whose apply verdict is «yes», when it is
+    # surfaced. Off in a bare Deps(); build_deps turns it on. The verdict itself never calls a model.
+    verdict_highlight: bool = False
 
 
 # Journal reason of a topic-gated vacancy that was not scored (outside the sample). The prefix
@@ -404,6 +409,7 @@ def _do_extract(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> Advance
 # Reserved key in extracted_json holding the Sonnet rationale (transparency
 # surface shown on the card). Stored alongside the §4 schema fields.
 REASONING_KEY = "Обоснование"
+HIGHLIGHT_KEY = "highlight"     # the «Что подчеркнуть» line of a «yes» (see _with_highlight)
 
 
 def _store_reasoning(extracted_json: str, reasoning: str) -> str:
@@ -540,6 +546,11 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
         return AdvanceResult("noop", item.id, item.state, reason="score_failed: manual review")
 
     raw = item.raw_text or ""
+    # A senior / lead label over requirements within reach: the score prompt must not penalise it.
+    by_requirements = scoring.grade_by_requirements(
+        extracted.title, extracted.seniority, extracted.years_required_min, extracted.manages_people,
+        getattr(deps.profile, "ai_years", None),
+    )
     pf = scoring.prefilter(extracted, raw)
     dup_id = (
         store.find_duplicate_by_source_link(conn, item.source_link, item.id)
@@ -638,6 +649,7 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
                     profile=deps.profile,
                     fetched_text=fetched_text,
                     prompt_version=deps.score_prompt_version,
+                    grade_by_requirements=by_requirements,
                 )
                 haiku_score = scoring.clamp_score(verdict["score"])
                 haiku_reasoning = verdict.get("reasoning", "")
@@ -652,6 +664,7 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
                             model=deps.judge_model, profile=deps.profile,
                             fetched_text=fetched_text,
                             prompt_version=deps.score_prompt_version,
+                            grade_by_requirements=by_requirements,
                         )
                         score = scoring.clamp_score(judge_verdict["score"])
                         reasoning = judge_verdict.get("reasoning", "")
@@ -711,6 +724,8 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
             used = "no-llm"
             print(f"[score] id={item.id} final={score} (no-llm)", flush=True)
 
+    if by_requirements and used != "no-llm":
+        used += ", grade by requirements"
     extracted.relevance_score = float(score)
     extracted.reasons = [reasoning] if reasoning else []
     blob = _store_reasoning(serialize(extracted), reasoning)
@@ -787,6 +802,28 @@ def _geo_check(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> Optional
     if verdict == geo.UNKNOWN:
         stats.geo_unknown += 1
     return None
+
+
+def _with_highlight(conn: psycopg.Connection, item: WorkItem, deps: Deps,
+                    extracted: ExtractResult) -> Optional[str]:
+    """extracted_json with the «Что подчеркнуть» line added, for a card about to be surfaced whose
+    verdict is «yes». None = leave the stored blob as it is. Best effort: never blocks surfacing."""
+    if deps is None or not deps.verdict_highlight or deps.llm_client is None or deps.profile is None:
+        return None
+    try:
+        now = now_utc()
+        result = verdict_mod.evaluate(
+            item.id, extracted, item.extract_mode, item.relevance_score, deps.profile,
+            store.list_past_decisions(conn, now), now, deps.surface_threshold,
+        )
+        if result.verdict != scoring.VERDICT_YES:
+            return None
+        text = llm_highlight(deps.llm_client, extracted, item.raw_text or "", deps.profile,
+                             model=deps.cheap_model)
+        return agents.merge_aux(item.extracted_json, HIGHLIGHT_KEY, text) if text else None
+    except Exception as exc:  # noqa: BLE001 - an extra line is never worth a lost card
+        print(f"[verdict] id={item.id} highlight failed (surfaced without it): {type(exc).__name__}", flush=True)
+        return None
 
 
 def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceResult:
@@ -896,6 +933,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
             conn, item.id, SURFACED,
             from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
             reason=f"score {scoring.clamp_score(score)} >= T",
+            extracted_json=_with_highlight(conn, item, deps, extracted),
         )
         return AdvanceResult(
             "moved", item.id, item.state, SURFACED, "T4", "above threshold",

@@ -24,6 +24,8 @@ import psycopg
 from . import add_by_url as add_by_url_mod
 from . import fx as fx_mod
 from . import pipeline, research_fetch, store
+from . import verdict as verdict_mod
+from .clock import now_utc
 from .config import Config, load_config
 from .pipeline import Deps
 from .redact import redact_secrets
@@ -236,7 +238,8 @@ def _salary_text(ex, salary_rub: Optional[float], lang: dict) -> str:
     return f"{orig} ({rub})" if rub else orig
 
 
-def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None) -> str:
+def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None,
+                    reasoning_override: Optional[str] = None) -> str:
     """Render a surfaced job card. PURE.
 
     Card language follows the POST's language (Russian when the post text is
@@ -292,8 +295,9 @@ def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None) ->
         lines.extend(field_lines)
 
     # --- Zone 3: verdict (Обоснование, Sonnet rationale) -----------------
-    # Reserved top-level key, fallback to the first deterministic reason.
-    reasoning = data.get("Обоснование")
+    # Reserved top-level key, fallback to the first deterministic reason. ``reasoning_override``:
+    # the same text with the apply verdict composed around it (JobHunterBot._verdict_reasoning).
+    reasoning = reasoning_override or data.get("Обоснование")
     if not reasoning and ex.reasons:
         reasoning = ex.reasons[0]
     if reasoning:
@@ -1033,6 +1037,23 @@ class JobHunterBot:
             link_preview_options=_no_preview(),
         )
 
+    def _verdict_reasoning(self, item: store.WorkItem) -> Optional[str]:
+        """«Обоснование» with the apply verdict's line and flags; None (the stored text is shown)
+        when it cannot be computed: a card is never lost over its verdict."""
+        try:
+            data = json.loads(item.extracted_json or "{}")
+            now = now_utc()
+            result = verdict_mod.evaluate(
+                item.id, from_dict(data), item.extract_mode, item.relevance_score, self.deps.profile,
+                store.list_past_decisions(self.conn, now), now, self.cfg.surface_threshold,
+            )
+            stored = data.get(pipeline.REASONING_KEY)
+            return verdict_mod.compose_reasoning(result, stored if isinstance(stored, str) else None,
+                                             data.get(pipeline.HIGHLIGHT_KEY))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[verdict] id={item.id} card sent without a verdict: {type(exc).__name__}", flush=True)
+            return None
+
     async def notify_surfaced(self, item_id: int) -> None:
         """Send a surfaced job with approve/backlog/skip buttons."""
         self._ensure()
@@ -1040,7 +1061,7 @@ class JobHunterBot:
         if item is None or item.state != SURFACED:
             return
         salary_rub = self._salary_rub(item)
-        text = render_surfaced(item, salary_rub)
+        text = render_surfaced(item, salary_rub, self._verdict_reasoning(item))
         kb = _build_keyboard(surfaced_keyboard_spec(item_id))
         await self._bot.send_message(
             self.cfg.notify_chat_id,
@@ -1408,6 +1429,7 @@ def build_deps(cfg: Config) -> Deps:
         fetch_pause_s=0.5,
         topic_gate_enforce=cfg.topic_gate_enforce,
         topic_score_sample_share=cfg.topic_score_sample_share,
+        verdict_highlight=True,
     )
 
 

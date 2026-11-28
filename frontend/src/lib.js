@@ -88,6 +88,10 @@ export const LANES = [
   { key: "declined", title: "Отклонено" },
 ];
 
+// Apply verdict (job_hunter/verdict.py): computed by the server, only for cards awaiting a decision;
+// the server also sends them already ordered (yes, maybe, no, by score inside a group).
+export const VERDICT_LABELS = { yes: "да", maybe: "под вопросом", no: "нет" };
+
 // Reason chips offered on «Отклонить» (codes match job_hunter/skip_reasons.py).
 export const REJECT_CHIPS = [
   { code: "stale", label: "неактуальна" },
