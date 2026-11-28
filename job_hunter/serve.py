@@ -378,6 +378,8 @@ async def _amain(cfg: Config | None = None) -> None:
     obs.install_all(loop)
 
     try:
+        # A geo guard with nothing to check against must not look like a working one.
+        await obs.alert_if_geo_guard_blind(deps)
         # Start the scheduler FIRST (non-blocking: it just arms the loop timer),
         # then await polling which blocks for the whole lifetime. The scheduler
         # fires the harvest coroutine on this same loop while polling runs.

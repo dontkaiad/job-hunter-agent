@@ -404,6 +404,7 @@ async def _amain() -> None:
     # too. Installed inside the running coroutine so the running loop is valid.
     obs.install_all(asyncio.get_running_loop())
     try:
+        await obs.alert_if_geo_guard_blind(deps)
         # The one-shot harvest is the SAME callable the scheduler fires.
         await harvest(cfg, conn, bot, deps)
     finally:

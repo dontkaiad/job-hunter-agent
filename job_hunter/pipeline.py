@@ -766,7 +766,7 @@ def _geo_check(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> Optional
     if deps is None or not deps.geo_guard or deps.llm_client is None:
         return None
     elig = getattr(deps.profile, "eligibility", None)
-    if elig is None or not getattr(elig, "home_markets", None):
+    if not geo.has_home_markets(elig):      # loud at startup: obs.alert_if_geo_guard_blind
         return None
     if item.geo_verdict is not None:        # already judged (re-advance): reuse
         return item.geo_reason if item.geo_verdict == geo.INELIGIBLE.lower() else None

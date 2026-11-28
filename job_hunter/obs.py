@@ -228,6 +228,32 @@ def install_all(loop: asyncio.AbstractEventLoop) -> None:
     install_loop_exception_handler(loop)
 
 
+# --- Geo guard without home markets -----------------------------------------
+
+GEO_BLIND_TITLE = "гео-гард не работает: в профиле нет eligibility.home_markets"
+GEO_BLIND_BODY = ("GEO_GUARD включён, но проверять не с чем: карточки идут в выдачу без гео-проверки. "
+                  "Верни блок в config/profile.local.yaml и пересоздай контейнеры")
+
+
+async def alert_if_geo_guard_blind(deps) -> bool:
+    """Startup check: GEO_GUARD is on but the profile gives it no home market. True when it shouted.
+
+    The harvest skips the guard in that state (deciding with no home market would cut vacancies
+    wrongly), so without this the only symptom is the ABSENCE of geo flags: a profile overwritten
+    without the ``eligibility`` block looks like a working system. One ERROR in the log and one ops
+    alert; the guard setting itself is left as it is. ``send_alert`` never raises. No profile data
+    in either message."""
+    from . import geo   # local import: keep obs importable without the pipeline modules
+
+    profile = getattr(deps, "profile", None)
+    if not getattr(deps, "geo_guard", False) or geo.has_home_markets(getattr(profile, "eligibility", None)):
+        return False
+    logger.error("GEO GUARD IS BLIND: GEO_GUARD is on but the profile has no eligibility.home_markets "
+                 "(block missing or empty): vacancies are surfaced without the geo check")
+    await tg_logger.send_alert("\U0001f534", "error", GEO_BLIND_TITLE, GEO_BLIND_BODY)
+    return True
+
+
 # --- Harvest staleness watchdog ---------------------------------------------
 #
 # A SECOND scheduler job (see serve) calls this once a day, the hour after the

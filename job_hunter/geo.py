@@ -66,6 +66,12 @@ def parse_eligibility(data: Optional[Mapping[str, Any]]) -> Eligibility:
     return Eligibility(home_markets=tuple(markets))
 
 
+def has_home_markets(elig: Optional[Eligibility]) -> bool:
+    """Can the guard decide anything at all? PURE. Shared by the harvest (which skips the check
+    without home markets) and by the startup alert (obs.alert_if_geo_guard_blind)."""
+    return bool(getattr(elig, "home_markets", None))
+
+
 # --- facts ----------------------------------------------------------------------
 
 @dataclass

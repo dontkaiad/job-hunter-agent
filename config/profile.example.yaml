@@ -79,6 +79,16 @@ gender: unspecified
 # This is a GENERIC placeholder — set your own in profile.local.yaml.
 salary_floor_eur: 1000
 
+# Geo guard constraints (job_hunter/geo.py). GEO_GUARD is on by default and needs at least one home
+# market: without it nothing is checked, and the service logs an ERROR and sends an ops alert at start.
+# Uncomment in profile.local.yaml and fill in your own; the places below are fictional.
+#   names         lower-case spellings of the country, as a posting may write it (all languages you meet)
+#   office_cities the only cities there where an office / hybrid role is acceptable
+# eligibility:
+#   home_markets:
+#     - names: ["freedonia", "фридония"]
+#       office_cities: ["fredville", "фредвиль"]
+
 # Draft signature appended verbatim to every generated отклик.
 draft_signature:
   # GitHub / portfolio URL shown as proof of skill (no scheme prefix).
