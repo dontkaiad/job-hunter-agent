@@ -228,30 +228,48 @@ def install_all(loop: asyncio.AbstractEventLoop) -> None:
     install_loop_exception_handler(loop)
 
 
-# --- Geo guard without home markets -----------------------------------------
+# --- Startup check of the private profile ------------------------------------
+# A feature without its profile keys is not switched off, it just does less, silently (a profile
+# overwritten without `eligibility` looked like a working system). Each feature declares here what it
+# needs; a new key that a feature depends on belongs in this table.
 
-GEO_BLIND_TITLE = "гео-гард не работает: в профиле нет eligibility.home_markets"
-GEO_BLIND_BODY = ("GEO_GUARD включён, но проверять не с чем: карточки идут в выдачу без гео-проверки. "
-                  "Верни блок в config/profile.local.yaml и пересоздай контейнеры")
+# (feature, is it enabled for these deps, ((profile key, does the profile give it a usable value), ...))
+PROFILE_REQUIREMENTS = (
+    ("geo", lambda deps: bool(getattr(deps, "geo_guard", False)), (
+        ("eligibility.home_markets",
+         lambda p: bool(getattr(getattr(p, "eligibility", None), "home_markets", None))),
+    )),
+    ("verdict", lambda deps: True, (        # the apply verdict has no switch
+        ("salary_floor_rub", lambda p: bool(getattr(p, "salary_floor_rub", None))),
+        ("years_experience.ai", lambda p: getattr(p, "ai_years", None) is not None),
+    )),
+)
+
+PROFILE_ALERT_BODY = ("Эти фичи работают не полностью. Добавь ключи в локальный config/profile.local.yaml, "
+                      "перенеси на сервер (сначала diff, см. CLAUDE.md) и пересоздай контейнеры")
 
 
-async def alert_if_geo_guard_blind(deps) -> bool:
-    """Startup check: GEO_GUARD is on but the profile gives it no home market. True when it shouted.
-
-    The harvest skips the guard in that state (deciding with no home market would cut vacancies
-    wrongly), so without this the only symptom is the ABSENCE of geo flags: a profile overwritten
-    without the ``eligibility`` block looks like a working system. One ERROR in the log and one ops
-    alert; the guard setting itself is left as it is. ``send_alert`` never raises. No profile data
-    in either message."""
-    from . import geo   # local import: keep obs importable without the pipeline modules
-
+def missing_profile_keys(deps) -> dict:
+    """{feature: [missing keys]} over the ENABLED features; empty when the profile is complete. PURE."""
     profile = getattr(deps, "profile", None)
-    if not getattr(deps, "geo_guard", False) or geo.has_home_markets(getattr(profile, "eligibility", None)):
-        return False
-    logger.error("GEO GUARD IS BLIND: GEO_GUARD is on but the profile has no eligibility.home_markets "
-                 "(block missing or empty): vacancies are surfaced without the geo check")
-    await tg_logger.send_alert("\U0001f534", "error", GEO_BLIND_TITLE, GEO_BLIND_BODY)
-    return True
+    out = {}
+    for feature, enabled, keys in PROFILE_REQUIREMENTS:
+        missing = [key for key, present in keys if not present(profile)] if enabled(deps) else []
+        if missing:
+            out[feature] = missing
+    return out
+
+
+async def alert_if_profile_incomplete(deps) -> dict:
+    """Startup check: one ERROR in the log and ONE ops alert listing every missing key. Returns what
+    is missing. Nothing is switched off. ``send_alert`` never raises. Key names only, no profile data."""
+    missing = missing_profile_keys(deps)
+    if not missing:
+        return missing
+    listing = "; ".join(f"{feature}: {', '.join(keys)}" for feature, keys in missing.items())
+    logger.error("PROFILE INCOMPLETE: missing keys (block absent or value unusable) -> %s", listing)
+    await tg_logger.send_alert("\U0001f534", "error", f"в профиле нет ключей ({listing})", PROFILE_ALERT_BODY)
+    return missing
 
 
 # --- Harvest staleness watchdog ---------------------------------------------

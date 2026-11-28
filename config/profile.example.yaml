@@ -86,7 +86,8 @@ salary_floor_rub: 100000
 years_experience: {it: 3, ai: 1}
 
 # Geo guard constraints (job_hunter/geo.py). GEO_GUARD is on by default and needs at least one home
-# market: without it nothing is checked, and the service logs an ERROR and sends an ops alert at start.
+# market: without it nothing is checked. At start the service lists every missing key of every enabled
+# feature (obs.PROFILE_REQUIREMENTS) in an ERROR log record and one ops alert.
 # Uncomment in profile.local.yaml and fill in your own; the places below are fictional.
 #   names         lower-case spellings of the country, as a posting may write it (all languages you meet)
 #   office_cities the only cities there where an office / hybrid role is acceptable

@@ -68,7 +68,7 @@ def parse_eligibility(data: Optional[Mapping[str, Any]]) -> Eligibility:
 
 def has_home_markets(elig: Optional[Eligibility]) -> bool:
     """Can the guard decide anything at all? PURE. Shared by the harvest (which skips the check
-    without home markets) and by the startup alert (obs.alert_if_geo_guard_blind)."""
+    without home markets); the startup check is obs.alert_if_profile_incomplete."""
     return bool(getattr(elig, "home_markets", None))
 
 
