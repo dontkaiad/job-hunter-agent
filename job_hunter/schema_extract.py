@@ -6,7 +6,8 @@ ExtractResult dataclass + validate / parse / serialize. No I/O.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+import re
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Dict, List, Optional
 
 # contact_type enum (SCORING.md): dm | form | link, unknown -> None.
@@ -176,6 +177,15 @@ def _one_of(value: Any, allowed: frozenset) -> Optional[str]:
     return text if text in allowed else None
 
 
+# «Multiple (...)», «UK, USA», «France / Spain»: not ONE country, so not stated.
+_SEVERAL_COUNTRIES_RE = re.compile(r"[,;/|()]|\b(?:multiple|several|various)\b", re.I)
+
+
+def _one_country(value: Any) -> Optional[str]:
+    text = _text_or_none(value)
+    return None if text is None or _SEVERAL_COUNTRIES_RE.search(text) else text
+
+
 # Model output for the requirement fields: anything unexpected is "not stated", never a guess. PURE.
 _REQUIREMENT_CLEANERS = {
     "years_required_min": lambda v: _int_in(v, 0, 40),
@@ -186,8 +196,17 @@ _REQUIREMENT_CLEANERS = {
     "ru_excluded": _bool_or_none,
     "ru_excluded_requirement": _text_or_none,
     "work_format": lambda v: _one_of(v, WORK_FORMATS),
-    "job_country": _text_or_none,
+    "job_country": _one_country,
 }
+REQUIREMENT_FIELDS = tuple(_REQUIREMENT_CLEANERS)
+
+
+def with_requirements_from(base: ExtractResult, source: ExtractResult) -> ExtractResult:
+    """``base`` with ALL requirement fields taken from ``source`` (empty ones included). PURE.
+
+    Used when the page behind a link-only post is extracted: what was read from the bare post is a
+    guess from its title and must not survive next to what the page states."""
+    return replace(base, **{name: getattr(source, name) for name in REQUIREMENT_FIELDS})
 
 
 def from_dict(data: Dict[str, Any]) -> ExtractResult:

@@ -362,6 +362,7 @@ FLAG_SOFT = "soft"          # one -> maybe, SOFT_FLAGS_FOR_NO or more -> no
 FLAG_BADGE = "badge"        # shown, never counted
 
 SOFT_FLAGS_FOR_NO = 2
+SALARY_FROM_BLOCK_RATIO = 0.6   # a «from X» below this share of the floor blocks, above it is soft
 YEARS_GAP_TOLERANCE = 1     # a posting may ask for this many years more than the candidate has
 TRAVEL_BADGE_PCT = 30
 
@@ -401,30 +402,45 @@ def _comparable_pay(amount, currency, floor_rub, floor_eur, extract_mode):
 
 
 def salary_below_floor_flag(salary_min, salary_max, currency, floor_rub, floor_eur, extract_mode) -> Optional[Flag]:
-    """BLOCKING: the top of the range (a single amount has min == max) is below the floor."""
-    pay = _comparable_pay(salary_max, currency, floor_rub, floor_eur, extract_mode)
-    if pay is None or pay[0] >= pay[1]:
+    """BLOCKING: the top of the range (a single amount has min == max) is below the floor, or only a
+    lower bound is stated and it is under SALARY_FROM_BLOCK_RATIO of the floor."""
+    from_only = salary_max is None
+    pay = _comparable_pay(salary_min if from_only else salary_max, currency, floor_rub, floor_eur, extract_mode)
+    if pay is None:
         return None
     monthly, floor, cur = pay
+    if from_only:
+        if monthly >= floor * SALARY_FROM_BLOCK_RATIO:
+            return None
+        return Flag("salary_below_floor", FLAG_BLOCK,
+                    f"Вилка от {_money(monthly, cur)}, это меньше {SALARY_FROM_BLOCK_RATIO:.0%} "
+                    f"твоего порога {_money(floor, cur)}")
+    if monthly >= floor:
+        return None
     return Flag("salary_below_floor", FLAG_BLOCK,
                 f"Зарплата {_money(monthly, cur)} ниже твоего порога {_money(floor, cur)}")
 
 
 def salary_from_below_floor_flag(salary_min, salary_max, currency, floor_rub, floor_eur,
                                  extract_mode) -> Optional[Flag]:
-    """SOFT: only a lower bound is stated and it is below the floor (the top may clear it)."""
+    """SOFT: only a lower bound is stated, between SALARY_FROM_BLOCK_RATIO of the floor and the floor
+    (the unstated top may clear it). Further below it is salary_below_floor_flag."""
     if salary_max is not None:
         return None
     pay = _comparable_pay(salary_min, currency, floor_rub, floor_eur, extract_mode)
-    if pay is None or pay[0] >= pay[1]:
+    if pay is None or pay[0] >= pay[1] or pay[0] < pay[1] * SALARY_FROM_BLOCK_RATIO:
         return None
     monthly, floor, cur = pay
     return Flag("salary_from_below_floor", FLAG_SOFT,
                 f"Вилка от {_money(monthly, cur)}, верх не указан, порог {_money(floor, cur)}")
 
 
-def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str]) -> Optional[Flag]:
-    if ru_excluded is not True:
+def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str], work_format: Optional[str],
+                      relocation: Optional[bool]) -> Optional[Flag]:
+    """Only for a REMOTE role without relocation. The model's ``ru_excluded`` is its least reliable
+    answer (it reads office and relocation postings as exclusions), so code checks the two plainer
+    facts it reads well."""
+    if ru_excluded is not True or work_format != "remote" or relocation is True:
         return None
     what = requirement or "требуют резидентство или право на работу в другой стране"
     return Flag("geo_excluded", FLAG_BLOCK, f"Не берут из РФ: {what}")

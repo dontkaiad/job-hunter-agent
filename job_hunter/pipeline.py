@@ -33,7 +33,7 @@ from .llm import (
     CHEAP_MODEL, JUDGE_MODEL, InsufficientContent, LLMClient, llm_extract, llm_highlight, llm_score,
 )
 from .profile import Profile, example_profile
-from .schema_extract import ExtractResult, from_dict, serialize
+from .schema_extract import ExtractResult, from_dict, serialize, with_requirements_from
 from .scoring import passes_threshold
 from .states import (
     APPROVED, DRAFTED, EXTRACTED, KIND_AGENT, KIND_DETERMINISTIC, KIND_HITL,
@@ -490,6 +490,24 @@ def _park_item(
     )
 
 
+def page_extract_input(raw: str, fetched_text: str) -> str:
+    """What the second extraction reads: the post and the page behind its link. PURE."""
+    return f"{raw}\n\n{fetched_text}"
+
+
+def _requirements_from_page(item: WorkItem, deps: Deps, extracted: ExtractResult, raw: str,
+                            fetched_text: Optional[str]) -> ExtractResult:
+    """When a page was fetched for the post, extract again over post + page and take the requirement
+    fields from that answer ENTIRELY (the first extraction saw only a title and a link). Every other
+    field stays as it was. Raises like the score call does, so the card is deferred, never scored on
+    the guesses."""
+    if not fetched_text or not deps.use_llm_extract or (item.extract_mode or "").startswith("heuristic"):
+        return extracted
+    again = llm_extract(deps.llm_client, page_extract_input(raw, fetched_text), extracted.source_channel,
+                        item.source_link, model=deps.cheap_model)
+    return with_requirements_from(extracted, again)
+
+
 def _defer_scoring(
     conn: psycopg.Connection, item: WorkItem, deps: Deps, exc: BaseException
 ) -> AdvanceResult:
@@ -546,11 +564,7 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
         return AdvanceResult("noop", item.id, item.state, reason="score_failed: manual review")
 
     raw = item.raw_text or ""
-    # A senior / lead label over requirements within reach: the score prompt must not penalise it.
-    by_requirements = scoring.grade_by_requirements(
-        extracted.title, extracted.seniority, extracted.years_required_min, extracted.manages_people,
-        getattr(deps.profile, "ai_years", None),
-    )
+    by_requirements = False     # set right before scoring, once the requirement fields are final
     pf = scoring.prefilter(extracted, raw)
     dup_id = (
         store.find_duplicate_by_source_link(conn, item.source_link, item.id)
@@ -644,6 +658,12 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
             try:
                 # First pass: Haiku scores every vacancy (fast + cheap).
                 deps.score_stats.attempted += 1
+                extracted = _requirements_from_page(item, deps, extracted, raw, fetched_text)
+                # A senior / lead label over requirements within reach: the prompt must not penalise it.
+                by_requirements = scoring.grade_by_requirements(
+                    extracted.title, extracted.seniority, extracted.years_required_min,
+                    extracted.manages_people, getattr(deps.profile, "ai_years", None),
+                )
                 verdict = llm_score(
                     deps.llm_client, extracted, raw, model=deps.cheap_model,
                     profile=deps.profile,

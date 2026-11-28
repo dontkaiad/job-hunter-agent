@@ -11,7 +11,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from job_hunter import bot, llm, pipeline, store, webapi
+from job_hunter import bot, llm, pipeline, store, vacancy_fetch, webapi
 from job_hunter.clock import now_utc
 from job_hunter.config import Config
 from job_hunter.pipeline import Deps
@@ -39,6 +39,55 @@ def _llm(extract: dict, score: int) -> FakeLLM:
                                                 ensure_ascii=False))
     fake.set_for("ONE short sentence in Russian", "«опыт с RAG»")
     return fake
+
+
+class StubPageLLM(FakeLLM):
+    """The path of a post that is only a title and a link: the first score says there is nothing to
+    judge, the next harvest fetches the page. Extraction answers differently with and without it."""
+
+    def __init__(self, card):
+        super().__init__()
+        self.card, self.scores = card, 0
+
+    def complete(self, system, user, max_tokens=1024, model=None, cache_system=False, temperature=None):
+        self.calls.append({"system": system, "user": user, "temperature": temperature})
+        assert "strict JSON" in system, "only extraction uses the text path here"
+        key = "page_extract" if self.card["page_text"][:40] in user else "extract"
+        return json.dumps(self.card[key], ensure_ascii=False)
+
+    def complete_tool(self, system, user, tool, **kw):
+        self.calls.append({"system": system, "user": user, "temperature": kw.get("temperature")})
+        self.scores += 1
+        if self.scores == 1:
+            return {"relevance_score": None, "insufficient_content": True, "reasoning": "only a link"}
+        return {"relevance_score": self.card["score"], "insufficient_content": False,
+                "reasoning": f"Фит — {self.card['score']}/100"}
+
+
+def _harvest_stub(conn, *, fail_page_extract=False):
+    """Two harvests of the stub card. Returns (item, fake, deps)."""
+    card = CARDS["abroad_senior_experience"]
+    fake = StubPageLLM(card)
+    if fail_page_extract:
+        plain = fake.complete
+
+        def complete(system, user, **kw):
+            if card["page_text"][:40] in user:
+                raise RuntimeError("extract down")
+            return plain(system, user, **kw)
+
+        fake.complete = complete
+
+    def fetch(raw, link, denylist=()):
+        return vacancy_fetch.FetchResult(vacancy_fetch.OK, url="https://example.test/p/abc123",
+                                         host="example.test", text=card["page_text"])
+
+    deps = Deps(llm_client=fake, fx=FakeFx(), profile=PROFILE, score_prompt_version="v2",
+                fetch_enabled=True, fetch_fn=fetch)
+    item_id = store.insert_item(conn, raw_text=card["raw_text"], source_channel="@fixture", source_message_id="stub")
+    pipeline.run_to_gate(conn, item_id, deps=deps)          # first harvest: insufficient, parked
+    pipeline.run_to_gate(conn, item_id, deps=deps)          # next one: page fetched, extracted again, scored
+    return store.get_item(conn, item_id), fake, deps
 
 
 def _harvest(conn, name, *, extract=None, score=None, raw=None, mid=None, **deps_kw):
@@ -82,17 +131,19 @@ def _rows(client):
 # --- the three cards -------------------------------------------------------------
 
 def test_card_salary_far_below_the_floor_is_no(conn, client):
+    # «от X» with no upper bound, X under 60 % of the floor
     item, _ = _harvest(conn, "low_salary")
     assert item.state == SURFACED                       # nothing is hidden or dropped
     row = _rows(client)[item.id]
     assert row["score"] == 78 and row["verdict"] == "no"
-    assert row["verdict_reason"] == "Зарплата 110 000 ₽ ниже твоего порога 200 000 ₽"
+    assert row["verdict_reason"] == "Вилка от 110 000 ₽, это меньше 60% твоего порога 200 000 ₽"
 
 
 def test_card_years_gap_and_unclear_visa_is_no(conn, client):
-    item, _ = _harvest(conn, "abroad_senior_experience")
+    item, fake, _ = _harvest_stub(conn)
     assert item.state == SURFACED
     detail = client.get(f"/api/items/{item.id}").json()
+    # the page says hybrid with relocation: the stub's «excluded» guess must not become the reason
     assert detail["verdict"] == "no" and detail["badges"] == ["Командировки до 50%"]
     assert detail["reasoning"].split("\n") == [
         "Откликаться: нет — Просят 5+ лет, у тебя 2",
@@ -101,6 +152,29 @@ def test_card_years_gap_and_unclear_visa_is_no(conn, client):
         "⚠️ Про визу не сказано",
         "ℹ️ Командировки до 50%",
     ]
+
+
+def test_page_requirements_replace_the_stub_guesses_entirely(conn):
+    item, fake, _ = _harvest_stub(conn)
+    data = json.loads(item.extracted_json)
+    assert (data["years_required_min"], data["work_format"], data["travel_pct"], data["manages_people"]) == (5, "hybrid", 50, False)
+    assert data["ru_excluded_requirement"] == "based in Dublin"          # the stub's value is gone
+    # only the requirement fields come from the page; the rest stays as first extracted
+    assert data["stack"] == ["ai"] and data["remote"] is False and data["seniority"] is None
+    extracts = [c for c in fake.calls if "strict JSON" in c["system"]]
+    assert len(extracts) == 2 and extracts[1]["user"].count(CARDS["abroad_senior_experience"]["page_text"]) == 1
+    assert all(c["temperature"] == 0.0 for c in extracts)
+
+
+def test_a_failed_page_extraction_defers_the_card_instead_of_keeping_guesses(conn):
+    item, _, deps = _harvest_stub(conn, fail_page_extract=True)
+    assert item.state == "extracted" and item.relevance_score is None and item.score_attempts == 1
+    assert deps.score_stats.deferred == 1
+
+
+def test_no_second_extraction_without_a_page(conn):
+    _, fake = _harvest(conn, "lead_title_reachable")
+    assert len([c for c in fake.calls if "strict JSON" in c["system"]]) == 1
 
 
 def test_card_lead_title_with_reachable_requirements_is_not_no(conn, client):
@@ -119,8 +193,8 @@ def test_card_lead_title_with_reachable_requirements_is_not_no(conn, client):
 
 @pytest.mark.parametrize("name", ["low_salary", "abroad_senior_experience"])
 def test_score_prompt_is_unchanged_for_every_other_card(conn, name):
-    _, fake = _harvest(conn, name)
-    expected = llm.build_score_system(PROFILE, version="v2")
+    fake = _harvest(conn, name)[1] if name == "low_salary" else _harvest_stub(conn)[1]
+    expected = llm.build_score_system(PROFILE, version="v2", tool=(name != "low_salary"))
     assert _score_systems(fake) and all(s == expected for s in _score_systems(fake))
 
 
@@ -156,7 +230,7 @@ def test_no_card_with_verdict_no_stands_above_a_yes_or_maybe(conn, client):
     plain = {"title": "LLM Engineer", "stack": ["llm"], "remote": True}
     ids = {}
     ids["no_78"] = _harvest(conn, "low_salary")[0].id
-    ids["no_72"] = _harvest(conn, "abroad_senior_experience")[0].id
+    ids["no_72"] = _harvest_stub(conn)[0].id
     ids["yes_52"] = _harvest(conn, "lead_title_reachable")[0].id
     ids["yes_66"] = _harvest(conn, "low_salary", extract={**plain, "company": "Alpha"}, score=66,
                              raw="Alpha ищет LLM инженера, удалёнка, пишите @hr_alpha", mid="a")[0].id
@@ -260,7 +334,7 @@ def test_telegram_card_starts_the_rationale_with_the_verdict(conn):
     jhb = bot.JobHunterBot(Config(surface_threshold=50), conn, Deps(profile=PROFILE))
     text = bot.render_surfaced(item, None, jhb._verdict_reasoning(item))
     lines = text.split("\n")
-    first = lines.index("Откликаться: нет — Зарплата 110 000 ₽ ниже твоего порога 200 000 ₽")
+    first = lines.index("Откликаться: нет — Вилка от 110 000 ₽, это меньше 60% твоего порога 200 000 ₽")
     assert "Обоснование" in lines[first - 1] and lines[first + 1] == "Фит — 78/100"
 
 

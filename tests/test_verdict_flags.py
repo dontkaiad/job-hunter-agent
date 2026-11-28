@@ -10,7 +10,7 @@ import pytest
 
 from job_hunter import geo, repeats, scoring, verdict
 from job_hunter.profile import parse_profile
-from job_hunter.schema_extract import from_dict
+from job_hunter.schema_extract import from_dict, with_requirements_from
 
 NOW = datetime(2030, 6, 15, 12, 0, tzinfo=timezone.utc)
 ELIG = geo.parse_eligibility({"home_markets": [{"names": ["freedonia", "фридония"]}]})
@@ -82,10 +82,50 @@ def test_salary_from_below_floor_not_set(lo, hi, mode):
 # --- geo / years / visa / badges ------------------------------------------------
 
 def test_geo_excluded():
-    f = scoring.geo_excluded_flag(True, "must be EU-based")
+    f = scoring.geo_excluded_flag(True, "must be EU-based", "remote", None)
     assert (f.code, f.kind, f.text) == ("geo_excluded", scoring.FLAG_BLOCK, "Не берут из РФ: must be EU-based")
-    assert "резидентство" in scoring.geo_excluded_flag(True, None).text
-    assert scoring.geo_excluded_flag(False, "x") is None and scoring.geo_excluded_flag(None, "x") is None
+    assert "резидентство" in scoring.geo_excluded_flag(True, None, "remote", False).text
+    for value in (False, None):
+        assert scoring.geo_excluded_flag(value, "x", "remote", None) is None
+
+
+@pytest.mark.parametrize("work_format,relocation", [
+    ("office", None), ("hybrid", None), (None, None), ("remote", True), ("office", True)])
+def test_geo_excluded_only_for_remote_without_relocation(work_format, relocation):
+    assert scoring.geo_excluded_flag(True, "x", work_format, relocation) is None
+
+
+# --- the 60 % line for a lower bound ---------------------------------------------
+
+def test_salary_from_far_below_the_floor_blocks():
+    assert scoring.SALARY_FROM_BLOCK_RATIO == 0.6
+    f = scoring.salary_below_floor_flag(119_999, None, "RUB", RUB_FLOOR, EUR_FLOOR, "llm")
+    assert (f.code, f.kind) == ("salary_below_floor", scoring.FLAG_BLOCK)
+    assert f.text == "Вилка от 119 999 ₽, это меньше 60% твоего порога 200 000 ₽"
+    assert scoring.salary_from_below_floor_flag(119_999, None, "RUB", RUB_FLOOR, EUR_FLOOR, "llm") is None
+    assert scoring.salary_below_floor_flag(1_199, None, "EUR", RUB_FLOOR, EUR_FLOOR, "llm") is not None
+    assert scoring.salary_below_floor_flag(100_000, None, "RUB", RUB_FLOOR, EUR_FLOOR, "heuristic:topic") is None
+
+
+def test_salary_from_exactly_sixty_percent_stays_soft():
+    assert scoring.salary_below_floor_flag(120_000, None, "RUB", RUB_FLOOR, EUR_FLOOR, "llm") is None
+    f = scoring.salary_from_below_floor_flag(120_000, None, "RUB", RUB_FLOOR, EUR_FLOOR, "llm")
+    assert (f.code, f.kind) == ("salary_from_below_floor", scoring.FLAG_SOFT)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Ireland", "Ireland"), ("Trinidad and Tobago", "Trinidad and Tobago"), ("UK, USA", None),
+    ("Multiple (France, Spain)", None), ("France / Spain", None), ("various", None)])
+def test_job_country_is_one_country_or_nothing(raw, expected):
+    assert from_dict({"job_country": raw}).job_country == expected
+
+
+def test_with_requirements_from_replaces_all_of_them_and_nothing_else():
+    base = from_dict({"title": "T", "salary_min": 1, "work_format": "office", "ru_excluded": True, "travel_pct": 40})
+    source = from_dict({"title": "Other", "salary_min": 9, "work_format": "hybrid", "years_required_min": 5})
+    out = with_requirements_from(base, source)
+    assert (out.title, out.salary_min) == ("T", 1)
+    assert (out.work_format, out.years_required_min, out.ru_excluded, out.travel_pct) == ("hybrid", 5, None, None)
 
 
 def test_years_gap_compares_with_ai_years_plus_one():

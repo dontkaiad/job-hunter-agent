@@ -1,31 +1,38 @@
 {
-  "_note": "Invented postings and companies. Each keeps only the features of a real case that the apply verdict reads; 'extract' is the answer the fake extractor returns, 'score' the fake judge's score.",
+  "_note": "Invented postings and companies. Each keeps the STRUCTURE of a real case: which field holds the data (post or linked page) and how the amount is worded. 'extract' is what the fake extractor answers for the post, 'page_extract' for post + page, 'score' the fake judge's score.",
   "low_salary": {
-    "raw_text": "Examplesoft ищет Python-разработчика (middle) на проект с AI-агентами. Удалёнка. Зарплата около 110 000 рублей в месяц. Стек: Python, LLM, агенты. Контакт: @example_hr",
+    "raw_text": "💬 Python Developer (Middle) | AI-агенты\nExamplesoft ищет разработчика с опытом 1,5–4 года для сервисов на LLM.\nФормат: удалённо\nЗарплата: от 110 000 ₽\nЗанятость: full-time\nТребования:\n— Опыт коммерческой разработки на Python от 1,5 до 4 лет\n— Практический опыт с LLM и агентами\nКонтакт: @example_hr",
     "score": 78,
     "extract": {
-      "title": "Python Developer (middle), AI agents", "company": "Examplesoft", "stack": ["python", "llm", "agents"],
-      "seniority": "middle", "salary_min": 110000, "salary_max": 110000, "currency": "RUB", "remote": true,
-      "years_required_min": null, "employment": null, "travel_pct": null, "visa_sponsorship_explicit": null,
+      "title": "Python Developer (Middle) | AI-агенты", "company": "Examplesoft", "stack": ["python", "llm", "agents"],
+      "seniority": "middle", "salary_min": 110000, "salary_max": null, "currency": "RUB", "remote": true,
+      "years_required_min": 1, "employment": "full", "travel_pct": null, "visa_sponsorship_explicit": null,
       "manages_people": null, "ru_excluded": null, "ru_excluded_requirement": null, "work_format": "remote", "job_country": null
     }
   },
   "abroad_senior_experience": {
-    "raw_text": "Samplecorp is hiring a Forward Deployed Engineer for our AI platform team in Dublin. You need 5+ years of engineering experience in customer-facing roles. Hybrid: three days a week in the office. Up to 50% travel. Relocation assistance is available.",
+    "raw_text": "PLATFORM DEPLOYMENT ENGINEER | RELOCATE TO IRELAND | SAMPLECORP  #relocate #fulltime #itjob #deployment #ai https://example.test/p/abc123\nhttps://example.test/p/abc123",
+    "page_text": "Platform Deployment Engineer - Dublin. Samplecorp's deployment team takes models to production with strategic customers. This role is based in Dublin. We use a hybrid work model of 3 days in the office per week. We offer relocation assistance. Travel up to 50% is required. You might thrive if you bring 5+ years of engineering or technical deployment experience that includes customer-facing work, have shipped systems powered by LLMs and communicate clearly with customers.",
     "score": 72,
     "extract": {
-      "title": "Forward Deployed Engineer", "company": "Samplecorp", "stack": ["python", "llm"], "seniority": null,
-      "salary_min": null, "salary_max": null, "currency": null, "remote": true, "relocation": true, "location": "Dublin",
+      "title": "Platform Deployment Engineer", "company": "Samplecorp", "stack": ["ai"], "seniority": null,
+      "salary_min": null, "salary_max": null, "currency": null, "remote": false, "relocation": true,
+      "years_required_min": null, "employment": "full", "travel_pct": null, "visa_sponsorship_explicit": null,
+      "manages_people": null, "ru_excluded": true, "ru_excluded_requirement": "RELOCATE TO IRELAND", "work_format": "office", "job_country": "Ireland"
+    },
+    "page_extract": {
+      "title": "Platform Deployment Engineer", "company": "Samplecorp", "stack": ["python", "llm"], "seniority": "senior",
+      "salary_min": null, "salary_max": null, "currency": null, "remote": true, "relocation": true,
       "years_required_min": 5, "employment": "full", "travel_pct": 50, "visa_sponsorship_explicit": null,
-      "manages_people": false, "ru_excluded": null, "ru_excluded_requirement": null, "work_format": "hybrid", "job_country": "Ireland"
+      "manages_people": false, "ru_excluded": true, "ru_excluded_requirement": "based in Dublin", "work_format": "hybrid", "job_country": "Ireland"
     }
   },
   "lead_title_reachable": {
-    "raw_text": "Фикстех: AI Solutions Architect (Tech Lead / Senior). Нужно 3+ года работы с LLM, общение с клиентами, техническое лидерство без найма. Можно part-time, от 260 000 рублей. Удалёнка. Контакт: @example_lead",
+    "raw_text": "#senior #удаленка\n\nООО \"Фикстех\"\nAI Solutions Architect / Tech Lead / Senior (LLM, RAG)\nот 260 000 ₽\nЧастичная занятость\nФормат работы: можно удалённо\n\nЧем предстоит заниматься\n-Проектировать архитектуру агентов и RAG-решений для заказчиков\n-Ставить задачи разработчикам, контролировать их выполнение и проводить code review\n\nПожелания к кандидатам\n-От 3 лет коммерческой разработки LLM-решений\n-Опыт технического лидерства\n\nКонтакты: lead@example.test",
     "score": 52,
     "extract": {
-      "title": "AI Solutions Architect (Tech Lead / Senior)", "company": "Фикстех", "stack": ["llm", "python", "architecture"],
-      "seniority": "lead", "salary_min": 260000, "salary_max": null, "currency": "RUB", "remote": true,
+      "title": "AI Solutions Architect / Tech Lead / Senior (LLM, RAG)", "company": "Фикстех", "stack": ["llm", "rag", "python"],
+      "seniority": "senior", "salary_min": 260000, "salary_max": null, "currency": "RUB", "remote": true,
       "years_required_min": 3, "employment": "part", "travel_pct": null, "visa_sponsorship_explicit": null,
       "manages_people": false, "ru_excluded": null, "ru_excluded_requirement": null, "work_format": "remote", "job_country": null
     }
