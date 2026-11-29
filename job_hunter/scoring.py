@@ -435,8 +435,40 @@ def salary_from_below_floor_flag(salary_min, salary_max, currency, floor_rub, fl
                 f"Вилка от {_money(monthly, cur)}, верх не указан, порог {_money(floor, cur)}")
 
 
-# A requirement worded about hours is not a residency requirement (the model reads it as one).
+# A requirement worded about hours is not a residency requirement (the model reads it as one),
+# unless it also names a place or asks for residency / a work permit.
 _TIME_ZONE_RE = re.compile(r"\b(?:utc|gmt|cet)(?![a-z])|time[\s-]*zones?|\boverlap\w*|часов\w+\s+пояс\w*", re.I)
+
+# Countries and regions. Abbreviations are case-sensitive («us» is a pronoun), names are not.
+_PLACE = (
+    r"(?<!\w)(?:U\.S\.(?:A\.)?|(?:US|USA|EU|UK|EEA|UAE|EMEA|APAC|LATAM|США|ЕС|РФ)(?!\w)|(?i:"
+    r"united states|united kingdom|great britain|britain|british|north america|south america|latin america|"
+    r"americas?|american|europe|european|asia|africa|canada|canadian|mexico|brazil|argentina|colombia|"
+    r"germany|france|netherlands|belgium|luxembourg|switzerland|austria|italy|spain|portugal|ireland|"
+    r"poland|czech|romania|bulgaria|greece|hungary|serbia|montenegro|cyprus|turkey|latvia|lithuania|estonia|"
+    r"sweden|norway|denmark|finland|israel|georgia|armenia|kazakhstan|india|china|japan|singapore|australia|"
+    r"сша|европ\w*|америк\w*|великобритани\w*)(?!\w))"
+)
+_PLACE_RE = re.compile(_PLACE)
+# A place word that only NAMES a time zone («US ET», «EU timezone», «European hours», «overlap with US
+# East») is part of the hours wording, not a place the candidate has to be in.
+_PLACE_AS_TIME_ZONE_RE = re.compile(
+    _PLACE + r"(?=\s+(?:(?i:east|west)(?:\s+(?i:coast))?\s+)?(?:(?:ET|EST|EDT|CT|CST|CDT|MT|PT|PST|PDT|CET|CEST|"
+    r"GMT|UTC|BST)(?!\w)|(?i:eastern|pacific|central|time[\s-]*zones?|(?:working\s+|business\s+|office\s+)?hours|"
+    r"overlap)))"
+    r"|(?i:overlap\w*(?:\s+\w+)?\s+with\s+(?:the\s+)?)" + _PLACE + r"(?:\s+(?i:east|west|coast))*"
+)
+_RESIDENCY_RE = re.compile(
+    r"based\s+in|\bresid(?:e|es|ing|ent|ents|ency|ence)\b|located\s+in|work\s+authori[sz]ation|"
+    r"authori[sz]ed\s+to\s+work|right\s+to\s+work|work\s+permit|citizen|резидент|прожива|гражданств|"
+    r"разрешени\w+\s+на\s+работу", re.I)
+
+
+def _only_about_hours(requirement: str) -> bool:
+    """About time zones / overlapping hours and nothing about where the candidate must be. PURE."""
+    if not _TIME_ZONE_RE.search(requirement) or _RESIDENCY_RE.search(requirement):
+        return False
+    return not _PLACE_RE.search(_PLACE_AS_TIME_ZONE_RE.sub(" ", requirement))
 
 
 def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str], work_format: Optional[str],
@@ -447,7 +479,7 @@ def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str], w
     a mini-eval on real postings got it right on 7 of 8 cards abroad, under the 9/10 bar for that."""
     if ru_excluded is not True or work_format != "remote" or relocation is True:
         return None
-    if requirement and _TIME_ZONE_RE.search(requirement):
+    if requirement and _only_about_hours(requirement):
         return None
     what = requirement or "требуют резидентство или право на работу в другой стране"
     return Flag("geo_excluded", FLAG_SOFT, f"Не берут из РФ: {what}")
@@ -509,9 +541,15 @@ _PEOPLE_MARKERS_RE = re.compile(
 )
 
 
+# The company's own advert («we're hiring», «Acme is hiring») says nothing about the role's duties.
+_HIRING_ADVERT_RE = re.compile(r"\b(?:we['’]re|we are|is)\s+hiring\b", re.I)
+
+
 def has_people_marker(text: Optional[str]) -> bool:
-    """Does the posting speak of hiring or of evaluating people? PURE."""
-    return bool(_PEOPLE_MARKERS_RE.search((text or "").replace("ё", "е").replace("Ё", "Е")))
+    """Does the posting speak of hiring or of evaluating people (as a duty, not as the company's
+    advert)? PURE."""
+    plain = _HIRING_ADVERT_RE.sub(" ", (text or "").replace("ё", "е").replace("Ё", "Е"))
+    return bool(_PEOPLE_MARKERS_RE.search(plain))
 
 
 def grade_by_requirements(title: Optional[str], seniority: Optional[str], years_required_min: Optional[int],

@@ -239,6 +239,21 @@ def test_task_setting_and_one_to_ones_are_not_people_management(text):
     assert scoring.grade_by_requirements("Tech Lead", None, 3, True, 2, text) is True
 
 
+@pytest.mark.parametrize("text", [
+    "We're hiring an AI Engineer", "We’re hiring: Product Engineer", "Acme is hiring", "We are hiring for this market",
+    "we are  hiring\nacross teams",
+])
+def test_an_advert_that_the_company_hires_is_not_a_marker(text):
+    assert scoring.has_people_marker(text) is False
+
+
+@pytest.mark.parametrize("text", [
+    "We're hiring. You will own hiring for your team", "Acme is hiring a lead to run hiring and onboarding",
+])
+def test_hiring_as_a_duty_next_to_an_advert_still_counts(text):
+    assert scoring.has_people_marker(text) is True
+
+
 def test_a_marker_without_the_models_true_changes_nothing():
     assert scoring.grade_by_requirements("Tech Lead", None, 3, False, 2, "We are hiring") is True
 
@@ -252,6 +267,27 @@ def test_a_marker_without_the_models_true_changes_nothing():
 ])
 def test_time_zone_requirement_is_ignored(requirement):
     assert scoring.geo_excluded_flag(True, requirement, "remote", None) is None
+
+
+@pytest.mark.parametrize("requirement", [
+    # the place word only NAMES the time zone: still a condition about hours
+    "International candidates will be considered subject to US ET time-zone overlap", "US time zones preferred",
+    "EU timezone preferred", "US East Coast hours overlap",
+    "at least 4 hours overlap with us",
+])
+def test_a_place_that_names_the_time_zone_is_not_a_place_requirement(requirement):
+    assert scoring.geo_excluded_flag(True, requirement, "remote", None) is None
+
+
+@pytest.mark.parametrize("requirement", [
+    "Only US, EST overlap", "US only, 4 hours overlap", "USA / Canada, PST overlap", "EU residents, CET overlap",
+    "based in Europe, UTC+1 to UTC+3", "work authorization required, EST overlap", "must reside in the Americas, PT hours",
+    "located in LATAM with US time zones", "Germany or Poland, CET overlap", "UK (GMT)",
+    "только из ЕС, пересечение по часовым поясам",
+])
+def test_a_place_next_to_a_time_zone_is_still_flagged(requirement):
+    f = scoring.geo_excluded_flag(True, requirement, "remote", None)
+    assert f is not None and f.text == f"Не берут из РФ: {requirement}"
 
 
 @pytest.mark.parametrize("requirement", [
