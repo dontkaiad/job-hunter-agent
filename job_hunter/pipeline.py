@@ -663,6 +663,7 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
                 by_requirements = scoring.grade_by_requirements(
                     extracted.title, extracted.seniority, extracted.years_required_min,
                     extracted.manages_people, getattr(deps.profile, "ai_years", None),
+                    f"{raw}\n{fetched_text or ''}",
                 )
                 verdict = llm_score(
                     deps.llm_client, extracted, raw, model=deps.cheap_model,

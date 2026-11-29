@@ -435,6 +435,10 @@ def salary_from_below_floor_flag(salary_min, salary_max, currency, floor_rub, fl
                 f"Вилка от {_money(monthly, cur)}, верх не указан, порог {_money(floor, cur)}")
 
 
+# A requirement worded about hours is not a residency requirement (the model reads it as one).
+_TIME_ZONE_RE = re.compile(r"\b(?:utc|gmt|cet)(?![a-z])|time[\s-]*zones?|\boverlap\w*|часов\w+\s+пояс\w*", re.I)
+
+
 def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str], work_format: Optional[str],
                       relocation: Optional[bool]) -> Optional[Flag]:
     """SOFT, and only for a REMOTE role without relocation. The model's ``ru_excluded`` is its least
@@ -442,6 +446,8 @@ def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str], w
     two plainer facts it reads well, and the flag alone only makes a card «maybe». It was blocking;
     a mini-eval on real postings got it right on 7 of 8 cards abroad, under the 9/10 bar for that."""
     if ru_excluded is not True or work_format != "remote" or relocation is True:
+        return None
+    if requirement and _TIME_ZONE_RE.search(requirement):
         return None
     what = requirement or "требуют резидентство или право на работу в другой стране"
     return Flag("geo_excluded", FLAG_SOFT, f"Не берут из РФ: {what}")
@@ -493,11 +499,32 @@ _SENIOR_LEAD_RE = re.compile(
 )
 
 
+# Words of hiring and of evaluating people. «1:1» is deliberately absent: tech leads without any
+# hiring run them too.
+_PEOPLE_MARKERS_RE = re.compile(
+    r"(?<!\w)(?:на[йе]м\w*|наним\w*|подбор\w*|собеседовани\w*|формирова\w*\s+(?:\w+\s+)?команд\w*|"
+    r"оцен\w+\s+(?:\w+\s+)?сотрудник\w*|увол(?:ьн|ит|ил)\w*|hiring\b|"
+    r"interview(?:ing)?\s+(?:\w+\s+)?candidates\b|performance\s+reviews?\b|direct\s+reports?\b|headcount\b)",
+    re.I,
+)
+
+
+def has_people_marker(text: Optional[str]) -> bool:
+    """Does the posting speak of hiring or of evaluating people? PURE."""
+    return bool(_PEOPLE_MARKERS_RE.search((text or "").replace("ё", "е").replace("Ё", "Е")))
+
+
 def grade_by_requirements(title: Optional[str], seniority: Optional[str], years_required_min: Optional[int],
-                          manages_people: Optional[bool], ai_years: Optional[float]) -> bool:
+                          manages_people: Optional[bool], ai_years: Optional[float], text: Optional[str]) -> bool:
     """A senior / lead LABEL over requirements within reach: the score prompt must not penalise the
-    label (llm.build_score_system). Needs a stated number of years: nothing is assumed."""
-    if years_required_min is None or ai_years is None or manages_people is True:
+    label (llm.build_score_system). Needs a stated number of years: nothing is assumed.
+
+    People management counts only when the model says True AND the posting (``text``: the post and
+    the fetched page) has a hiring / evaluation word: the model alone reads task setting and code
+    review as management."""
+    if years_required_min is None or ai_years is None:
+        return False
+    if manages_people is True and has_people_marker(text):
         return False
     if years_required_min > ai_years + YEARS_GAP_TOLERANCE:
         return False

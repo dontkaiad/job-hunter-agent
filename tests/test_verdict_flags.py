@@ -197,8 +197,8 @@ def test_repeat_flags():
     ("Ведущий инженер по ИИ", None), ("Team Lead, AI agents", None),
 ])
 def test_grade_by_requirements_applies(title, seniority):
-    assert scoring.grade_by_requirements(title, seniority, 3, False, 2) is True
-    assert scoring.grade_by_requirements(title, seniority, 3, None, 2) is True
+    assert scoring.grade_by_requirements(title, seniority, 3, False, 2, "") is True
+    assert scoring.grade_by_requirements(title, seniority, 3, None, 2, "") is True
 
 
 @pytest.mark.parametrize("title,years,manages,ai", [
@@ -210,7 +210,56 @@ def test_grade_by_requirements_applies(title, seniority):
     ("Leadership coach", 3, False, 2),         # 'lead' only as a whole word
 ])
 def test_grade_by_requirements_does_not_apply(title, years, manages, ai):
-    assert scoring.grade_by_requirements(title, None, years, manages, ai) is False
+    assert scoring.grade_by_requirements(title, None, years, manages, ai, "Найм в команду") is False
+
+
+# --- people management: the model's «True» needs a hiring / evaluation word in the text ---
+
+@pytest.mark.parametrize("text", [
+    "Найм и развитие команды", "участие в найме", "наём инженеров", "будете нанимать людей",
+    "Подбор персонала", "проводить собеседования", "Формирование команды с нуля", "формировать новую команду",
+    "оценка сотрудников", "оценивать эффективность сотрудников", "увольнение", "принимать решения об увольнении",
+    "You own hiring for the team", "interviewing candidates", "interview engineering candidates",
+    "run performance reviews", "5 direct reports", "manage headcount",
+])
+def test_people_marker_confirms_the_model(text):
+    assert scoring.has_people_marker(text) is True
+    assert scoring.grade_by_requirements("Tech Lead", None, 3, True, 2, text) is False   # a real manager
+
+
+@pytest.mark.parametrize("text", [
+    "Ставить задачи разработчикам, контролировать выполнение и проводить code review",
+    "Регулярные 1:1 с разработчиками и менторство", "Lead the technical design; weekly 1:1s",
+    "оценивать реализуемость и трудозатраты", "оценка качества ответов модели", "формировать план реализации",
+    "interview users to find pain points", "review the performance of the model", "", None,
+])
+def test_task_setting_and_one_to_ones_are_not_people_management(text):
+    assert scoring.has_people_marker(text) is False
+    # the model said True, nothing in the text backs it: the senior / lead label is not penalised
+    assert scoring.grade_by_requirements("Tech Lead", None, 3, True, 2, text) is True
+
+
+def test_a_marker_without_the_models_true_changes_nothing():
+    assert scoring.grade_by_requirements("Tech Lead", None, 3, False, 2, "We are hiring") is True
+
+
+# --- a time-zone condition is not an exclusion --------------------------------------
+
+@pytest.mark.parametrize("requirement", [
+    "International candidates considered subject to ET time-zone overlap", "must work UTC+1 to UTC+3",
+    "GMT working hours", "CET +/- 2h", "4 hours overlap with the team", "overlap hours with US East",
+    "compatible timezone", "в часовом поясе Москвы", "пересечение по часовым поясам",
+])
+def test_time_zone_requirement_is_ignored(requirement):
+    assert scoring.geo_excluded_flag(True, requirement, "remote", None) is None
+
+
+@pytest.mark.parametrize("requirement", [
+    "must be based in Austria", "Remote · UK, USA", "EU residents only", "US work authorization required",
+    "etcetera: EU only", None,
+])
+def test_a_residency_requirement_is_still_flagged(requirement):
+    assert scoring.geo_excluded_flag(True, requirement, "remote", None) is not None
 
 
 # --- compute_verdict -------------------------------------------------------------
