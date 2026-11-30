@@ -6,8 +6,8 @@
 .env
 .env.*
 !.env.example
-config/profile.local.yaml
-config/competencies.local.yaml
+# The trailing * also covers copies left beside the originals (*.local.yaml.bak…).
+config/*.local.yaml*
 
 # Local SQLite DB(s) and Telegram session files — host-mounted / regenerated.
 *.db

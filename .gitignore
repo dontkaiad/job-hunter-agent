@@ -230,14 +230,11 @@ job_hunter.db
 /data/
 data/
 
-# Local (REAL) candidate profile — holds personal data, NEVER commit it.
-# The bot falls back to config/profile.example.yaml (committed, generic).
-config/profile.local.yaml
-
-# Local (REAL) competencies inventory — same reasoning as profile.local.yaml
-# above. The dashboard falls back to config/competencies.example.yaml
-# (committed, generic).
-config/competencies.local.yaml
+# Local (REAL) candidate profile and competencies inventory — they hold personal
+# data, NEVER commit them. The bot falls back to config/profile.example.yaml and
+# the dashboard to config/competencies.example.yaml (committed, generic). The
+# trailing * also covers copies left beside them (*.local.yaml.bak…).
+config/*.local.yaml*
 
 # Local-only avatar image (maintainer's real photo). NEVER commit it; a fresh
 # clone / the Docker build renders the initials placeholder instead.

@@ -8,6 +8,9 @@ Both are gitignored, live on the developer machine and on the server, and are mo
 containers. Git does not protect them: a copy over the server file destroys whatever only the server
 had, with no trace. This is how the geo guard lost its `eligibility` block and stayed silently off.
 
+- **Backups go to `~/backups/jha/` only**, on the developer machine and on the server, with the date in
+  the name. Never beside the original and never inside the checkout: the image is built with
+  `COPY . .`, so a copy left there is baked into it.
 - **Edit them ONLY in the local checkout. Never edit them directly on the server** (no `nano`, no
   `>>`, no `sed` over ssh).
 - **Before ANY `scp` to the server, diff the server file against the local one.** `$VPS` is the ssh
