@@ -26,6 +26,7 @@ _PLUS, _OTHER, _DUTIES = "plus", "other", "duties"          # heading kinds, bes
 MIN_QUOTE_CHARS = 8          # shorter than this matches too many places
 MAX_QUOTE_SHOWN = 160
 MAX_BLOCK_CHARS = 1800       # beyond this ❔ lines, then ➖ lines, go under «…и ещё N»; ⚠️ lines always stay
+                             # (the safety net's lines count towards neither limit: they hide nothing)
 HARD_BLOCK_CHARS = 2400      # ⚠️ lines alone above this: their quotes are shortened
 _QUOTE_STEPS = (MAX_QUOTE_SHOWN, 100, 70, 45)
 MAX_CARD_CHARS = 2600        # block + the model's opinion in a Telegram card
@@ -50,6 +51,7 @@ _HEADINGS: Dict[str, Tuple[str, ...]] = {
         "условия", "что мы предлагаем", "что предлагаем", "мы предлагаем", "о компании", "о роли", "о проекте",
         "responsibilities", "what you will build", "what you'll build", "what you'll do", "what you will do",
         "in this role you will", "what we offer", "benefits", "compensation", "about us", "the role", "why join",
+        "о нас", "кто мы", "about the company", "about the team", "who we are",
     ),
     # these only END the section before them; their items get «the posting does not say»
     _OTHER: (
@@ -57,6 +59,11 @@ _HEADINGS: Dict[str, Tuple[str, ...]] = {
         "формат", "зарплата", "локация", "location", "language", "travel", "interview process", "the bar",
         "this role is not for", "you might thrive in this role if you", "qualifications", "how we work",
         "how you work", "how to apply", "to apply",
+        # hiring steps and the application form
+        "этапы найма", "этапы отбора", "этапы собеседований", "этапы интервью", "процесс найма", "процесс отбора",
+        "как проходит отбор", "как проходит найм", "как откликнуться", "форма отклика", "для отклика", "анкета",
+        "частые вопросы", "our hiring process", "hiring process", "our recruitment process", "recruitment process",
+        "interview stages", "application process", "selection process", "next steps", "faq",
     ),
 }
 
@@ -70,6 +77,11 @@ _HEADING_RES: Tuple[Tuple["re.Pattern[str]", str, str], ...] = tuple(
     (_phrase_re(p), kind, p)
     for p, kind in sorted(((p, k) for k, ps in _HEADINGS.items() for p in ps), key=lambda x: -len(x[0]))
 )
+
+
+_CURRENCY = "$€£₽₸"
+# an amount right after the word, with the currency on either side of the number
+_MONEY_AFTER = re.compile(r"[ \t]*(?:(?:от|до|from|up to)[ \t]+)?(?:[$€£₽₸][ \t]?\d|\d[\d \u00a0.,k–-]*[$€£₽₸])", re.IGNORECASE)
 
 
 def _is_heading(text: str, start: int, end: int, phrase: str) -> bool:
@@ -89,6 +101,8 @@ def _is_heading(text: str, start: int, end: int, phrase: str) -> bool:
     words = found.split()
     if len(words) >= 2 and all(w[0].isupper() for w in words):        # «Nice To Have», «What We Look For»
         return True
+    if _MONEY_AFTER.match(after):                                    # flat text: «… Условия $8 000 …»
+        return True
     follows = after.lstrip(" \t")[:1]
     if (len(words) >= 2 or "-" in found) and (follows.isupper() or follows.isdigit()):
         return True                                  # flat text: «Must-haves 5+ years», «Nice to have Experience»
@@ -96,7 +110,8 @@ def _is_heading(text: str, start: int, end: int, phrase: str) -> bool:
     before_bare = re.sub(r"[^\w.!?…:/\n]+$", "", before)
     opens = not before_bare or before_bare[-1] in ".!?…:\n" or before_bare.endswith("//")
     rest = after.lstrip(" \t")
-    return opens and (not rest or rest[0].isupper() or rest[0].isdigit() or rest[0] in "\n•-—–(" or rest.startswith("http"))
+    return opens and (not rest or rest[0].isupper() or rest[0].isdigit() or rest[0] in "\n•-—–(" + _CURRENCY
+                      or rest.startswith("http"))
 
 
 def find_headings(text: str) -> List[Dict[str, Any]]:
@@ -273,6 +288,88 @@ def in_requirements_section(text: str, position: int) -> bool:
     return bool(section) and section["kind"] in (REQUIRED, _PLUS)
 
 
+# --- the safety net: insisting sentences nobody quoted ------------------------
+
+# the words with which a posting insists
+_INSISTS = re.compile(
+    r"non[\s-]?negotiable|(?<![\w-])required(?![\w-])|(?<![\w-])must(?![\w'’-])|"
+    r"(?<![а-яё])обязател(?:ен|ьн(?:о|а|ы|ое|ый|ая|ой|ые|ым|ых|ую)?)(?![а-яё])", re.IGNORECASE)
+# … unless the same words say the opposite
+_INSISTS_NOT = re.compile(
+    _NOT_MANDATORY.pattern + r"|не\s+(?:\w+\s+)?обязател\w*|\bno\b[^.!?\n]{0,40}?\b(?:required|necessary)\b|"
+    r"\b(?:isn|aren)['’]t\s+(?:strictly\s+)?(?:a\s+)?(?:required|must)\b|\bnot\s+a\s+must\b", re.IGNORECASE)
+# a fetched page's own forms and scripts
+_PAGE_NOISE = re.compile(
+    r"required\s+fields?|fields?[^.\n]{0,30}\brequired\b|\*\s*required|required\s*\*|\bjavascript\b|\bcookies?\b",
+    re.IGNORECASE)
+_SENTENCE_BREAK = re.compile(r"\n+|[•●▪■◦‣▶►✔✓☑✅➖➕❖➤]+|(?<=[.!?…;])[ \t]+(?=[\"«“(]?[A-ZА-ЯЁ0-9])")
+MIN_SENTENCE_WORDS = 3
+
+
+def _sentences(text: str) -> List[Tuple[int, int]]:
+    """[start, end) of every sentence or list item; headings are not part of any."""
+    chars = list(text)
+    for h in find_headings(text):
+        chars[h["start"]:h["end"]] = "\n" * (h["end"] - h["start"])
+    masked = "".join(chars)
+    spans, left = [], 0
+    for m in list(_SENTENCE_BREAK.finditer(masked)) + [None]:
+        right = m.start() if m else len(masked)
+        piece = masked[left:right]
+        if piece.strip():
+            spans.append((left + len(piece) - len(piece.lstrip(" \t:_-—–")), left + len(piece.rstrip())))
+        left = m.end() if m else right
+    return spans
+
+
+def insisting_sentences(texts: Sequence[Optional[str]], quotes: Sequence[str]) -> List[Dict[str, Any]]:
+    """[{word, text, at}] of the sentences that say non-negotiable / required / must / обязательно and that no
+    quote covers: none holds the word itself or most of the sentence. ``at`` is where the word stands in
+    ``text``. A negated word does not count.
+
+    Only the requirements sections are read; when neither the post nor the page has one, only the text that
+    stands under no heading. Hiring steps, the company, legal notices under a heading say «must» too. PURE."""
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    present = [t for t in texts if t]
+    wanted = REQUIRED if any(h["kind"] == REQUIRED for t in present for h in find_headings(t)) else None
+    for text in present:
+        headings = find_headings(text)
+        covered = [s for q in quotes for s in _spans(_needle(q), text)]
+        for start, end in _sentences(text):
+            sentence = text[start:end]
+            if len(re.findall(r"\w+", sentence)) < MIN_SENTENCE_WORDS or _PAGE_NOISE.search(sentence):
+                continue
+            negated = [m.span() for m in _INSISTS_NOT.finditer(sentence)]
+            word = next((m for m in _INSISTS.finditer(sentence)
+                         if not any(m.start() < b and m.end() > a for a, b in negated)), None)
+            if not word:
+                continue
+            at, to = start + word.start(), start + word.end()
+            section = _section_at(headings, at)
+            if (section["kind"] if section else None) != wanted:
+                continue
+            if any(a < to and b > at for a, b in covered) or \
+                    2 * sum(max(0, min(b, end) - max(a, start)) for a, b in covered) >= end - start:
+                continue
+            key = _needle(sentence)
+            if key not in seen:
+                seen.add(key)
+                out.append({"word": word.group(0), "text": " ".join(sentence.split()),
+                            "at": len(" ".join((sentence[:word.start()] + "x").split())) - 1})
+    return out
+
+
+def excerpt(text: str, at: int, limit: int) -> str:
+    """``text`` within ``limit``, keeping the word at ``at`` in sight: a long sentence is cut in front of it,
+    between words. PURE."""
+    if len(text) <= limit or at < limit // 2:
+        return clip(text, limit)
+    start = text.find(" ", at - limit // 3)
+    start = start + 1 if 0 <= start < at else at
+    return "…" + clip(text[start:], limit - 1)
+
+
 # --- is it stated in the profile? --------------------------------------------
 
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[+#]+|[.\-][A-Za-z0-9+#]+)*[+#]*")
@@ -341,6 +438,7 @@ _WORDS = {
         (OPTIONAL, "section"): "➖ Не обязательное (раздел «{heading}»): «{quote}»",
         (OPTIONAL, "item"): "➖ Не обязательное (сказано в самом пункте): «{quote}»",
         (UNKNOWN, None): "❔ Насколько обязательно, в тексте не сказано: «{quote}»",
+        "flagged": "⚠️ Сказано «{word}» (нашёл код): «{quote}»",
         "missing": "❔ В тексте не нашёл такой цитаты: «{quote}»",
         "short": "❔ Цитата слишком короткая, раздел не определяю: «{quote}»",
         NOT_STATED: " — в профиле не указано.", PARTIAL: " — в профиле указано частично.", UNCHECKED: ".", STATED: ".",
@@ -357,6 +455,7 @@ _WORDS = {
         (OPTIONAL, "section"): "➖ Not mandatory (section “{heading}”): “{quote}”",
         (OPTIONAL, "item"): "➖ Not mandatory (the item says so): “{quote}”",
         (UNKNOWN, None): "❔ The posting does not say how mandatory: “{quote}”",
+        "flagged": "⚠️ Says “{word}” (found by code): “{quote}”",
         "missing": "❔ This quote is not in the posting: “{quote}”",
         "short": "❔ Too short a quote to place in a section: “{quote}”",
         NOT_STATED: " — not stated in the profile.", PARTIAL: " — partly stated in the profile.", UNCHECKED: ".",
@@ -398,7 +497,10 @@ def _has_requirements_section(texts: Sequence[Optional[str]]) -> bool:
 
 def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
           in_development: Sequence[str] = ()) -> Dict[str, Any]:
-    """{block, items, skipped} from the model's list. ``block`` is None when there is nothing to show.
+    """{block, items, skipped, flagged} from the model's list. ``block`` is None when there is nothing to show.
+
+    ``flagged`` are the insisting sentences no shown quote covers (``insisting_sentences``): ⚠️ lines the code
+    writes itself, with no word about the profile, because nobody checked them against it.
 
     A quote from the tasks / duties / conditions / company sections is not a requirement and goes to
     ``skipped`` (unless the item itself says how mandatory it is, or no requirements or plus section was
@@ -427,8 +529,9 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
         if item["coverage"] == STATED:
             item["profile_line"] = next(line for line in hands_on if in_profile(evidence, [line]))
         items.append(item)
-    if not items:
-        return {"block": None, "items": [], "skipped": skipped}
+    flagged = insisting_sentences(texts, [i["quote"] for i in items])
+    if not items and not flagged:
+        return {"block": None, "items": [], "skipped": skipped, "flagged": []}
 
     words = _WORDS[posting_lang("\n".join(t for t in texts if t))]
     coverage = {NOT_STATED: 0, PARTIAL: 1, UNCHECKED: 2}
@@ -446,27 +549,34 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
         quote = clip(item["quote"].strip(" .;:"), limit)
         return template.format(heading=(item["heading"] or "").strip(" :_"), quote=quote) + words[item["coverage"]]
 
-    def render(n_optional: int, n_unsure: int, limit: int) -> str:
-        lines = [words["title"]] + [line(i, limit) for i in required + optional[:n_optional] + unsure[:n_unsure]]
+    def render(n_optional: int, n_unsure: int, limit: int, safety: bool = True) -> str:
+        lines = [words["title"]] + [line(i, limit) for i in required]
+        lines += [words["flagged"].format(word=f["word"].lower(), quote=excerpt(f["text"].strip(" .;:"), f["at"], limit))
+                  for f in flagged if safety]
+        lines += [line(i, limit) for i in optional[:n_optional] + unsure[:n_unsure]]
         hidden = len(optional) - n_optional + len(unsure) - n_unsure
         if hidden:
             lines.append(words["more"].format(n=hidden))
-        lines.append(words["count"].format(n=sum(i["coverage"] == STATED for i in items), m=len(items)))
+        if items:
+            lines.append(words["count"].format(n=sum(i["coverage"] == STATED for i in items), m=len(items)))
         return "\n".join(lines)
 
+    def size(limit: int) -> int:                          # what counts towards the limits
+        return len(render(n_optional, n_unsure, limit, safety=False))
+
     n_optional, n_unsure = len(optional), len(unsure)
-    block = render(n_optional, n_unsure, MAX_QUOTE_SHOWN)
-    while len(block) > MAX_BLOCK_CHARS and (n_optional or n_unsure):
+    limit = MAX_QUOTE_SHOWN
+    while size(limit) > MAX_BLOCK_CHARS and (n_optional or n_unsure):
         if n_unsure:
             n_unsure -= 1
         else:
             n_optional -= 1
-        block = render(n_optional, n_unsure, MAX_QUOTE_SHOWN)
-    for limit in _QUOTE_STEPS[1:]:
-        if len(block) <= HARD_BLOCK_CHARS:
+    for shorter in _QUOTE_STEPS[1:]:
+        if size(limit) <= HARD_BLOCK_CHARS:
             break
-        block = render(n_optional, n_unsure, limit)
-    return {"block": block, "items": items, "skipped": skipped}
+        limit = shorter
+    block = render(n_optional, n_unsure, limit)
+    return {"block": block, "items": items, "skipped": skipped, "flagged": flagged}
 
 
 def covered_pairs(items: Any) -> List[Dict[str, str]]:
