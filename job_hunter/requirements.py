@@ -31,7 +31,7 @@ MAX_REASONING_CHARS = 2800   # the card goes into one Telegram message
 _HEADINGS: Dict[str, Tuple[str, ...]] = {
     REQUIRED: (
         "требования к кандидату", "требования", "что ожидаем от кандидата", "что ожидаем от кандидатов",
-        "что мы ожидаем", "что ожидаем",
+        "что мы ожидаем", "что ожидаем", "мы ждём, что вы",
         "что нужно для позиции", "что нужно", "наши пожелания к кандидатам", "пожелания к кандидатам",
         "кто нам подходит", "requirements", "required", "what you'll need", "what you will need",
         "must-haves", "must-have", "must have", "what we look for", "about you",
@@ -40,7 +40,7 @@ _HEADINGS: Dict[str, Tuple[str, ...]] = {
     # these only END the section before them; their items get «the posting does not say»
     _OTHER: (
         "чем предстоит заниматься", "что предстоит делать", "чем вы будете заниматься", "что предстоит",
-        "ваши задачи", "какие задачи вас ждут", "вам предстоит", "задачи", "обязанности", "условия работы", "условия", "что мы предлагаем",
+        "что важно", "ваши задачи", "какие задачи вас ждут", "вам предстоит", "задачи", "обязанности", "условия работы", "условия", "что мы предлагаем",
         "что предлагаем", "мы предлагаем", "стек", "дополнительные контакты", "контакт для отклика",
         "контакты", "о компании", "о роли", "о проекте", "формат работы", "формат", "зарплата", "локация",
         "location", "language", "compensation", "responsibilities", "what you will build",
@@ -52,7 +52,7 @@ _HEADINGS: Dict[str, Tuple[str, ...]] = {
 
 
 def _phrase_re(phrase: str) -> "re.Pattern[str]":
-    body = re.escape(phrase).replace("'", "['’]").replace(r"\ ", r"[ \t]+")
+    body = re.escape(phrase).replace("'", "['’]").replace(r"\ ", r"[ \t]+").replace("ё", "[её]")
     return re.compile(r"(?<![^\W_])(?<!-)" + body + r"(?![^\W_]|-)", re.IGNORECASE)    # «_» ends a word here
 
 

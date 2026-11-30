@@ -67,10 +67,17 @@ def test_the_section_decides(text, quote, expected):
 
 @pytest.mark.parametrize("heading, kind", [
     ("Что ожидаем от кандидатов:", "required"), ("Вам предстоит:", "other"), ("Какие задачи вас ждут:", "other"),
-    ("To apply:", "other"), ("How we work", "other"),
+    ("To apply:", "other"), ("How we work", "other"), ("Мы ждём, что вы:", "required"), ("Мы ждем, что вы:", "required"),
+    ("Что важно:", "other"),
 ])
 def test_heading_variants(heading, kind):
     assert [h["kind"] for h in R.find_headings(heading + "\n- пункт")] == [kind]
+
+
+def test_what_matters_closes_the_requirements_section():
+    text = "Требования:\n- Опыт с очередями\nЧто важно:\n- Честность и открытость"
+    assert _sev("Опыт с очередями", text)[0] == "required"
+    assert _sev("Честность и открытость", text)[:2] == ("unknown", None)
 
 
 def test_you_might_thrive_is_not_a_requirements_section():
