@@ -44,3 +44,22 @@ This repository is public.
 - Real ones live only in `*.local.json` files, which git and the image both ignore.
 - A script that saves a result anonymises the names itself (`evals/common.anonymize_hosts`). Fixing
   the file by hand after a run does not count: the next run would bring them back.
+
+## Who merges a pull request
+
+**The assistant (Claude Code) merges it itself** when all of this holds:
+
+- CI is green and there are no conflicts;
+- squash, author `Kai Lark`, no `Co-Authored-By` and no «Generated with» line. Squash locally
+  (`git merge --squash`) and push to `main`, then close the PR with the commit hash: a merge made on
+  GitHub takes the author address from the account settings;
+- after the deploy, a read-only check: containers healthy, no errors, no `PROFILE INCOMPLETE`.
+
+**Merge only after Kai's explicit ok** when the PR:
+
+- changes what Kai sees: scoring, verdict, flags, geo, letters, the requirements block, the dashboard;
+- needs an edit of a `*.local.yaml` or anything on the server beyond the deploy;
+- involves paid calls, deleting data, secrets, a force-push or a history rewrite.
+
+In doubt about which group a PR belongs to, wait for the ok.
+
