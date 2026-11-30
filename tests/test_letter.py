@@ -309,6 +309,31 @@ def test_over_the_limit_the_third_achievement_goes():
     assert letter.word_count(out["text"]) == 180
 
 
+def _quoting(extra):
+    """A profile whose letter with three achievements and no quote is ``extra`` words over the limit."""
+    two = _long_profile(1)
+    base = letter.word_count(letter.assemble(letter.usable(two), two.letter_work[0], None, "ru", two))
+    return _long_profile(letter.WORDS_MAX["ru"] - base + 1 + extra)
+
+
+QUOTE = "Разработка помощника поддержки для операторов склада"
+
+
+@pytest.mark.parametrize("extra, achievements, quoted", [
+    (-20, 3, True),          # everything fits
+    (-3, 3, False),          # over only with the quote: the quote goes, three achievements stay
+    (0, 3, False),           # exactly at the limit without the quote
+    (1, 2, False),           # still over without it: now the third achievement goes
+])
+def test_over_the_limit_the_quote_goes_before_an_achievement(extra, achievements, quoted):
+    profile = _quoting(extra)
+    out, client = _compose({"achievements": ["x", "y", "z"], "quote": QUOTE}, profile=profile)
+    assert (len(out["achievements"]), "Меня заинтересовала" in out["text"]) == (achievements, quoted)
+    assert out["quote_status"] == ("used" if quoted else "left out for length")
+    assert out["quote"] == (QUOTE if quoted else None)
+    assert letter.word_count(out["text"]) <= letter.WORDS_MAX["ru"] and out["warnings"] == [] and len(client.calls) == 1
+
+
 def test_every_reason_for_asking_again_is_kept():
     out, client = _compose({"achievements": ["x"], "quote": ""}, {"achievements": ["x", "y"], "quote": ""},
                            profile=_long_profile(10))

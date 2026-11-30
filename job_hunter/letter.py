@@ -225,16 +225,20 @@ def word_count(letter: str) -> int:
 
 
 def fit(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, profile: Profile,
-        company: Optional[str] = None) -> Tuple[str, List[Any]]:
-    """The letter and the achievements it holds. Over the word limit the least relevant one goes, never one
-    the variant must carry, and never below two. PURE."""
+        company: Optional[str] = None) -> Tuple[str, List[Any], Optional[str]]:
+    """(the letter, the achievements it holds, the quote it holds). Over the word limit the sentence about
+    the vacancy goes first, since three achievements matter more than a quote; only then the least
+    relevant achievement, never one the variant must carry and never below two. PURE."""
     chosen = list(chosen)
     text = assemble(chosen, work, quote, lang, profile, company)
+    if word_count(text) > WORDS_MAX[lang] and quote:
+        quote = None
+        text = assemble(chosen, work, quote, lang, profile, company)
     optional = [a for a in chosen if a not in required(work, profile)]
     if word_count(text) > WORDS_MAX[lang] and len(chosen) > 2 and optional:
         chosen.remove(optional[-1])
         text = assemble(chosen, work, quote, lang, profile, company)
-    return text, chosen
+    return text, chosen, quote
 
 
 def violations(chosen: Sequence[Any], text: str, lang: str) -> List[str]:
@@ -326,7 +330,9 @@ def compose(client: Any, extracted: Any, raw_text: str, fetched_text: Optional[s
         work = by_title or named or profile.letter_work[0]
         quote, quote_status = check_quote(quoted, posting, profile)
         picked = with_required(chosen, work, profile)
-        text, picked = fit(picked, work, quote, lang, profile, extracted.company)
+        text, picked, kept = fit(picked, work, quote, lang, profile, extracted.company)
+        if quote and not kept:
+            quote, quote_status = None, "left out for length"
         problems = violations(picked, text, lang)
         chosen = picked
         if not problems:
