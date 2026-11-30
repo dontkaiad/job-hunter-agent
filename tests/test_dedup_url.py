@@ -102,8 +102,8 @@ def test_one_teletype_page_in_three_channels_keeps_only_the_first(conn, fake_fx)
     fetch, llm = _fetch_counter(), ToolLLM(SCORE(30))
     deps = _deps(llm, fake_fx, fetch)
     a = _post(conn, deps, f"Remote AI Job\n{BASE}", "@example_relocation", "1")
-    b = _post(conn, deps, f"Relocation job\nhttps://TeleType.in/@example_jobs/AbCdEf123/?utm_source=tg", "@Remoteit", "2")
-    c = _post(conn, deps, f"Job link: http://www.teletype.in/@example_jobs/AbCdEf123#top", "@jobfeeds", "3")
+    b = _post(conn, deps, f"Relocation job\nhttps://TeleType.in/@example_jobs/AbCdEf123/?utm_source=tg", "@example_channel_1", "2")
+    c = _post(conn, deps, f"Job link: http://www.teletype.in/@example_jobs/AbCdEf123#top", "@example_channel_2", "3")
 
     for i in (a, b, c):  # one harvest, ascending ids
         pipeline.run_to_gate(conn, i, deps=deps)
