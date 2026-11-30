@@ -931,7 +931,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
         )
 
     # Off by default: the geo guard and the verdict's soft geo flag do this job (the old rule could not
-    # tell «only from Russia» from «only from the US»). RESIDENCY_GUARD_ENABLED=1 turns it back on.
+    # tell «only from the home country» from «only from elsewhere»). RESIDENCY_GUARD_ENABLED=1 turns it back on.
     if deps is not None and deps.residency_guard and scoring.remote_restriction_reject(
         extracted.remote, extracted.relocation, extracted.remote_location_restricted
     ):
