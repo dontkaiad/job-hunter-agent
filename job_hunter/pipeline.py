@@ -542,6 +542,15 @@ def _defer_scoring(
     )
 
 
+def _log_dropped(item_id: int, model: str, verdict: dict) -> None:
+    """Every sentence dropped from the model's answer, and quotes it did not copy faithfully."""
+    for d in verdict.get("dropped") or []:
+        print(f"[score] id={item_id} model={model} dropped {d['field']} ({d['matched']!r}): {d['text']}", flush=True)
+    missing = sum(1 for g in verdict.get("gaps") or [] if not g["found"])
+    if missing:
+        print(f"[score] id={item_id} model={model} quotes not found in the posting: {missing}", flush=True)
+
+
 def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceResult:
     """T2: extracted -> scored.
 
@@ -568,6 +577,7 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
 
     raw = item.raw_text or ""
     by_requirements = False     # set right before scoring, once the requirement fields are final
+    answer: dict = {}           # the model's answer whose text is kept
     pf = scoring.prefilter(extracted, raw)
     dup_id = (
         store.find_duplicate_by_source_link(conn, item.source_link, item.id)
@@ -677,6 +687,8 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
                 )
                 haiku_score = scoring.clamp_score(verdict["score"])
                 haiku_reasoning = verdict.get("reasoning", "")
+                answer = verdict
+                _log_dropped(item.id, deps.cheap_model, verdict)
 
                 in_corridor = deps.corridor_lo <= haiku_score <= deps.corridor_hi
 
@@ -692,6 +704,8 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
                         )
                         score = scoring.clamp_score(judge_verdict["score"])
                         reasoning = judge_verdict.get("reasoning", "")
+                        answer = judge_verdict
+                        _log_dropped(item.id, deps.judge_model, judge_verdict)
                         used = "haiku+corridor-judge"
                         print(
                             f"[score] id={item.id} haiku={haiku_score}"
@@ -753,6 +767,9 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
     extracted.relevance_score = float(score)
     extracted.reasons = [reasoning] if reasoning else []
     blob = _store_reasoning(serialize(extracted), reasoning)
+    if "gaps" in answer:        # kept for audit: what was quoted, what code made of it, what was dropped
+        blob = agents.merge_aux(blob, "requirement_gaps", answer["gaps"])
+        blob = agents.merge_aux(blob, "dropped_bullets", answer["dropped"])
 
     store.update_state(
         conn, item.id, SCORED,

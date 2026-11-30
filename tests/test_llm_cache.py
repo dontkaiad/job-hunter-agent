@@ -234,7 +234,7 @@ def test_usage_sink_failure_never_breaks_the_call():
 def test_tool_schema_counts_toward_the_cacheable_prefix():
     """Tools render before system and count toward the minimum."""
     assert llm.estimate_tool_tokens(None) == 0
-    assert 600 <= llm.estimate_tool_tokens([llm.SCORE_TOOL]) <= 800   # count_tokens: 715
+    assert 1150 <= llm.estimate_tool_tokens([llm.SCORE_TOOL]) <= 1500   # the answer in parts; offline estimate
     haiku = llm.CHEAP_MODEL
     tool_t = llm.estimate_tool_tokens([llm.SCORE_TOOL])
     # ASCII text sized to land between (floor - tool) and floor: caches only WITH tools.

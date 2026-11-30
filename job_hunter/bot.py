@@ -360,7 +360,9 @@ _TRIM_TRAILING = " \t\n,.;:!?—–-«»\"'“”‘’()[]{}…"
 # a bare character class would split off only U+26A0 and leave the selector on
 # the segment, so the markers are matched as whole sequences here (the trailing
 # selector is optional so a plain U+26A0 without it is still recognised).
-_REASON_MARKER_RE = re.compile("(⚠️?|✅)")
+_REASON_MARKER_RE = re.compile("(⚠️?|✅|➖|❔)")          # ➖ / ❔: requirement lines that are not concerns
+# requirements.compose's «Требуют (раздел …):» would eat the short line, keep what is required
+_REQUIRED_PREFIX_RE = re.compile(r"^(Требуют|Required)\s*\([^)]*\):")
 
 
 def _soft_trim(text: str, limit: int, min_chars: int = 0) -> str:
@@ -442,7 +444,7 @@ def _borderline_reason(item: store.WorkItem) -> str:
         # Drop any leftover U+FE0F variation selector at the segment start, then
         # condense: collapse internal whitespace/newlines, drop trailing period.
         segment = segment.lstrip("️")
-        condensed = " ".join(segment.split()).rstrip(".").strip()
+        condensed = _REQUIRED_PREFIX_RE.sub(r"\1:", " ".join(segment.split())).rstrip(".").strip()
         if not condensed:
             continue
         concerns.append(

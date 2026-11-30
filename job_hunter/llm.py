@@ -24,6 +24,7 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
+from . import requirements
 from .profile import Profile, example_profile
 from .schema_extract import ExtractResult, from_dict
 
@@ -55,6 +56,7 @@ EXTRACT_MAX_TOKENS = 1200
 #   rationale easily exceeded the old 400 -> truncation -> silent score
 #   degradation. 800 comfortably fits the verdict + four full sentences.
 SCORE_MAX_TOKENS = 800
+SCORE_TOOL_MAX_TOKENS = 1600    # the tool answer also quotes every missed requirement
 # score: temperature 0 so the same posting gets the same score on every run
 #   (measured 2026-11-01, 5 runs/vacancy: Haiku spread 13/4/0 pts and Sonnet 3 pts
 #   at the default 1.0, all 0 at temperature 0). Applies to the Haiku first pass
@@ -611,14 +613,59 @@ _SCORE_JSON_TAIL = (
 )
 _SCORE_TOOL_TAIL = (
     "Answer by calling the `submit_score` tool (it is the only way to answer). "
-    "`relevance_score` is the int 0-100; `reasoning` is the «Обоснование» "
-    "(verdict line WITH the score number, then 2-4 ✅/⚠️ FULL-SENTENCE bullets, "
-    "all in the SAME language as the posting).\n"
+    "`relevance_score` is the int 0-100; the other fields are the parts described "
+    "above.\n"
     "If the posting contains NO actual vacancy content to judge (only a link, a "
     "title with nothing else, or a request to open a page you cannot open), do "
     "NOT guess a score: set `insufficient_content` to true and `relevance_score` "
-    "to null, and say in `reasoning` what is missing. Otherwise set "
-    "`insufficient_content` to false."
+    "to null, say in `summary` what is missing and leave the lists empty. "
+    "Otherwise set `insufficient_content` to false."
+)
+
+_TEXT_OUTPUT_FORMAT = (
+    "OUTPUT FORMAT for «Обоснование» (this constrains the PRESENTATION, not the "
+    "judgment above). Write it in the SAME language as the posting and structure "
+    "it as a scannable verdict + bullets:\n"
+    "- LINE 1: a VERDICT line that INCLUDES the score number (e.g. «Сильный фит "
+    "по роли — 82/100» or 'Strong role fit — 82/100').\n"
+    "- THEN 2-4 BULLETS, each starting with ✅ (a fit / plus) or ⚠️ (a risk / "
+    "caveat). Cover the CORE FIT (role / stack / level: does the candidate own "
+    "the AI / model behavior, does the stack overlap, is the grade right) AND "
+    "the MAIN caveat or risk.\n"
+    "- ⚠️ is RESERVED for genuine HARD misses / real risks (see REQUIREMENT "
+    "SEVERITY). A SOFT / 'будет плюсом' / 'preferred' gap the candidate lacks is "
+    "NOT a ⚠️ rejection risk — mention it in softer, non-⚠️ language (a neutral "
+    "caveat or a ✅-with-nuance).\n"
+    "- CRITICAL: each bullet MUST be a FULL, SHORT SENTENCE — substantive and "
+    "self-contained — NOT a choppy fragment and NOT a single word. "
+    "GOOD (full sentence, do this): «✅ Роль — про внедрение LLM (RAG, "
+    "prompt-eng), что точно совпадает с практическим опытом кандидата.» "
+    "BAD (terse fragment, FORBIDDEN): «✅ RAG».\n"
+    "- Keep it scannable (the verdict line plus the bullets), but every bullet a "
+    "complete sentence. Do NOT write a single flowing paragraph / wall of text, "
+    "and do NOT write single-word fragments.\n\n"
+)
+
+# The tool answer carries PARTS; requirements.compose() writes the text the user reads and decides how
+# mandatory each missed requirement is.
+_TOOL_OUTPUT_FORMAT = (
+    "OUTPUT FORMAT (this constrains the PRESENTATION, not the judgment above). Code "
+    "writes the text the user reads; you supply its parts, every text field in the "
+    "SAME language as the posting:\n"
+    "- summary: a short verdict phrase about the role fit, WITHOUT the score number.\n"
+    "- fits: 1-3 FULL SHORT SENTENCES on what matches (role, stack, grade).\n"
+    "- gaps: EVERY requirement or wish of the posting that the candidate does not "
+    "meet, or meets only partly. `quote` is that line of the posting copied "
+    "CHARACTER FOR CHARACTER (never translated, shortened or paraphrased); "
+    "`coverage` is 'none' or 'partial'; `note` is one sentence about the CANDIDATE "
+    "only: what the profile has or lacks for it.\n"
+    "- risks: 0-2 FULL SHORT SENTENCES about the role itself that are not a "
+    "requirement the candidate misses (title against duties, domain, format).\n"
+    "NEVER say, in any field, whether something is mandatory, optional, desirable, "
+    "not required, not critical, not a blocker or learnable on the job, and never "
+    "write HARD or SOFT: code decides that from your quotes. The presentation "
+    "advice in REQUIREMENT SEVERITY above (⚠️, softer wording) does not apply to "
+    "your answer; its weighting still guides the score.\n\n"
 )
 
 _SCORE_SCAFFOLD = (
@@ -671,27 +718,7 @@ _SCORE_SCAFFOLD = (
     "before you score. These are reference points; use them to avoid systematic "
     "over- or under-scoring:\n"
     "{calibration_block}\n\n"
-    "OUTPUT FORMAT for «Обоснование» (this constrains the PRESENTATION, not the "
-    "judgment above). Write it in the SAME language as the posting and structure "
-    "it as a scannable verdict + bullets:\n"
-    "- LINE 1: a VERDICT line that INCLUDES the score number (e.g. «Сильный фит "
-    "по роли — 82/100» or 'Strong role fit — 82/100').\n"
-    "- THEN 2-4 BULLETS, each starting with ✅ (a fit / plus) or ⚠️ (a risk / "
-    "caveat). Cover the CORE FIT (role / stack / level: does the candidate own "
-    "the AI / model behavior, does the stack overlap, is the grade right) AND "
-    "the MAIN caveat or risk.\n"
-    "- ⚠️ is RESERVED for genuine HARD misses / real risks (see REQUIREMENT "
-    "SEVERITY). A SOFT / 'будет плюсом' / 'preferred' gap the candidate lacks is "
-    "NOT a ⚠️ rejection risk — mention it in softer, non-⚠️ language (a neutral "
-    "caveat or a ✅-with-nuance).\n"
-    "- CRITICAL: each bullet MUST be a FULL, SHORT SENTENCE — substantive and "
-    "self-contained — NOT a choppy fragment and NOT a single word. "
-    "GOOD (full sentence, do this): «✅ Роль — про внедрение LLM (RAG, "
-    "prompt-eng), что точно совпадает с практическим опытом кандидата.» "
-    "BAD (terse fragment, FORBIDDEN): «✅ RAG».\n"
-    "- Keep it scannable (the verdict line plus the bullets), but every bullet a "
-    "complete sentence. Do NOT write a single flowing paragraph / wall of text, "
-    "and do NOT write single-word fragments.\n\n"
+    + _TEXT_OUTPUT_FORMAT
     + _SCORE_JSON_TAIL
 )
 
@@ -815,7 +842,8 @@ def build_score_system(profile: Profile, tool: bool = False, version: str = "v1"
         assert _LEAD_LINE in system
         system = system.replace(_LEAD_LINE, _GRADE_BY_REQUIREMENTS_LINE, 1)
     if tool:
-        assert _SCORE_JSON_TAIL in system
+        assert _TEXT_OUTPUT_FORMAT in system and _SCORE_JSON_TAIL in system
+        system = system.replace(_TEXT_OUTPUT_FORMAT, _TOOL_OUTPUT_FORMAT, 1)
         system = system.replace(_SCORE_JSON_TAIL, _SCORE_TOOL_TAIL)
     return system
 
@@ -878,12 +906,24 @@ SCORE_TOOL: Dict[str, Any] = {
                 "type": "boolean",
                 "description": "True when the posting has no actual vacancy content to judge.",
             },
-            "reasoning": {
-                "type": "string",
-                "description": "The «Обоснование»: verdict line with the score, then 2-4 bullets.",
+            "summary": {"type": "string", "description": "Short verdict phrase, without the score."},
+            "fits": {"type": "array", "items": {"type": "string"}, "description": "What matches, 1-3 sentences."},
+            "gaps": {
+                "type": "array",
+                "description": "Every requirement or wish the candidate misses, quoted from the posting.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "quote": {"type": "string", "description": "The posting's line, character for character."},
+                        "coverage": {"type": "string", "enum": ["none", "partial"]},
+                        "note": {"type": "string", "description": "One sentence about the candidate only."},
+                    },
+                    "required": ["quote", "coverage", "note"],
+                },
             },
+            "risks": {"type": "array", "items": {"type": "string"}, "description": "0-2 risks of the role itself."},
         },
-        "required": ["relevance_score", "insufficient_content", "reasoning"],
+        "required": ["relevance_score", "insufficient_content", "summary", "fits", "gaps", "risks"],
     },
 }
 
@@ -891,19 +931,24 @@ SCORE_TOOL: Dict[str, Any] = {
 def parse_score_tool_input(data: Dict[str, Any]) -> Dict[str, Any]:
     """Validate a ``submit_score`` tool input. PURE.
 
-    Returns {'score': int 0-100, 'reasoning': str}. Raises InsufficientContent
+    Returns {'score': int 0-100, 'reasoning': str} and, for an answer given in parts,
+    'parts' (llm_score composes the text from them). Raises InsufficientContent
     when insufficient_content is true or the score is null; ValueError for a
     malformed score (a real parse failure).
     """
     reasoning = str(data.get("reasoning") or data.get("Обоснование") or "").strip()
+    in_parts = not reasoning and any(k in data for k in ("summary", "fits", "gaps", "risks"))
     raw_score = data.get("relevance_score")
     if data.get("insufficient_content") is True or raw_score is None:
-        raise InsufficientContent(reasoning[:300])
+        raise InsufficientContent((reasoning or str(data.get("summary") or ""))[:300])
     try:
         score = int(round(float(raw_score)))
     except (TypeError, ValueError):
         raise ValueError(f"score not numeric: {raw_score!r}")
-    return {"score": max(0, min(100, score)), "reasoning": reasoning}
+    out: Dict[str, Any] = {"score": max(0, min(100, score)), "reasoning": reasoning}
+    if in_parts:
+        out["parts"] = {k: data.get(k) for k in ("summary", "fits", "gaps", "risks")}
+    return out
 
 
 def parse_score_response(text: str) -> Dict[str, Any]:
@@ -1371,7 +1416,9 @@ def llm_score(
 ) -> Dict[str, Any]:
     """Rubric relevance score -> routed to the judgment (Sonnet) model.
 
-    Returns {'score': int 0-100, 'reasoning': str (Обоснование)}. Raises
+    Returns {'score': int 0-100, 'reasoning': str (Обоснование)}; on the tool path also
+    'gaps' (the quoted requirements with the severity code gave them) and 'dropped'
+    (the model's sentences that judged severity). Raises
     InsufficientContent when the posting has nothing to judge (tool path).
 
     ``profile`` injects the candidate-specific rubric block. When None, the
@@ -1387,12 +1434,18 @@ def llm_score(
             system,
             build_score_prompt(extracted, raw_text, fetched_text),
             SCORE_TOOL,
-            max_tokens=SCORE_MAX_TOKENS,
+            max_tokens=SCORE_TOOL_MAX_TOKENS,
             model=model,
             cache_system=should_cache_system(system, model, [SCORE_TOOL]),
             temperature=SCORE_TEMPERATURE,
         )
-        return parse_score_tool_input(data)
+        out = parse_score_tool_input(data)
+        parts = out.pop("parts", None)
+        if parts is not None:
+            texts = (raw_text, fetched_text)
+            out.update(requirements.compose(out["score"], texts=texts, lang=_detect_lang(f"{raw_text}\n{fetched_text or ''}"),
+                                            **parts))
+        return out
     system = build_score_system(profile or example_profile(), version=prompt_version,
                                 grade_by_requirements=grade_by_requirements)
     text = client.complete(

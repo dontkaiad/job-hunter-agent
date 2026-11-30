@@ -192,7 +192,8 @@ def test_tool_prompt_changes_only_the_answer_format():
     from job_hunter.profile import example_profile
     text = llm.build_score_system(example_profile())
     tool = llm.build_score_system(example_profile(), tool=True)
-    assert tool.replace(llm._SCORE_TOOL_TAIL, llm._SCORE_JSON_TAIL) == text
+    restored = tool.replace(llm._SCORE_TOOL_TAIL, llm._SCORE_JSON_TAIL)
+    assert restored.replace(llm._TOOL_OUTPUT_FORMAT, llm._TEXT_OUTPUT_FORMAT) == text
 
 
 # --- alert ------------------------------------------------------------------
