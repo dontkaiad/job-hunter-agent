@@ -308,6 +308,7 @@ B = _f("salary_below_floor", scoring.FLAG_BLOCK)
 S1 = _f("years_gap", scoring.FLAG_SOFT)
 S2 = _f("visa_unclear", scoring.FLAG_SOFT)
 BADGE = _f("travel", scoring.FLAG_BADGE)
+CAP = _f("geo_unchecked", scoring.FLAG_CAP)
 
 
 @pytest.mark.parametrize("flags,score,expected,reason", [
@@ -320,6 +321,11 @@ BADGE = _f("travel", scoring.FLAG_BADGE)
     ([], 49, "no", "скор 49 ниже порога 50"),
     ([S1], 40, "no", "text of years_gap"),               # priority: blocking, soft, score
     ([], None, "yes", "стоп-факторов нет"),              # unscored is not "below"
+    ([CAP], 99, "maybe", "text of geo_unchecked"),
+    ([S1, CAP], 80, "maybe", "text of years_gap"),       # a cap is not counted towards «no»
+    ([S1, S2, CAP], 80, "no", "text of years_gap"),
+    ([CAP], 40, "no", "скор 40 ниже порога 50"),
+    ([B, CAP], 99, "no", "text of salary_below_floor"),
 ])
 def test_compute_verdict(flags, score, expected, reason):
     assert scoring.compute_verdict(flags, score, 50) == (expected, reason)
@@ -404,8 +410,12 @@ def test_profile_fields():
     assert junk.salary_floor_rub is None and junk.years_experience == {}
 
 
-def _evaluate(extracted, score=80, history=(), mode="llm", item_id=100):
-    return verdict.evaluate(item_id, from_dict(extracted), mode, score, PROFILE, history, NOW, 50)
+def _evaluate(extracted, score=80, history=(), mode="llm", item_id=100, stored=None, geo_verdict="eligible"):
+    """By default a card whose geography was checked: every geo key stored, a geo guard verdict."""
+    if stored is None:
+        stored = {**dict.fromkeys(scoring.GEO_FIELDS), **extracted}
+    return verdict.evaluate(item_id, from_dict(extracted), mode, score, PROFILE, history, NOW, 50,
+                            stored=stored, geo_verdict=geo_verdict)
 
 
 def test_evaluate_orders_flags_blocking_first():
@@ -418,9 +428,40 @@ def test_evaluate_orders_flags_blocking_first():
     assert v.badges == ["Откликалась 05.06", "Отклоняла 05.06", "Part-time"]
 
 
-def test_evaluate_old_row_without_new_fields_is_yes():
+def test_evaluate_checked_row_with_nothing_wrong_is_yes():
     v = _evaluate({"title": "LLM Engineer", "company": "Examplesoft"})
     assert (v.verdict, v.flags, v.badges) == ("yes", [], [])
+
+
+OLD_ROW = {"title": "LLM Engineer", "company": "Examplesoft"}
+
+
+@pytest.mark.parametrize("stored, geo_verdict", [
+    (OLD_ROW, "eligible"),                                                        # extracted before the fields
+    ({"ru_excluded": None, "job_country": None}, "eligible"),                     # one key missing
+    ({"ru_excluded": None, "work_format": None}, "eligible"),
+    ({"job_country": None, "work_format": None}, "eligible"),
+    (dict.fromkeys(("ru_excluded", "job_country", "work_format")), None),         # the guard never decided
+    (dict.fromkeys(("ru_excluded", "job_country", "work_format")), ""),
+    ({}, None),
+])
+def test_unchecked_geography_is_never_above_maybe(stored, geo_verdict):
+    v = _evaluate(OLD_ROW, stored=stored, geo_verdict=geo_verdict)
+    assert (v.verdict, v.reason, [f.code for f in v.flags]) == ("maybe", "Гео не проверено", ["geo_unchecked"])
+    assert verdict.compose_reasoning(v, None, "опыт с RAG") == (
+        "Откликаться: под вопросом — Гео не проверено\n⚠️ Гео не проверено")
+
+
+@pytest.mark.parametrize("geo_verdict", ["eligible", "unknown"])
+def test_stored_nulls_and_a_guard_verdict_count_as_checked(geo_verdict):
+    v = _evaluate(OLD_ROW, stored=dict.fromkeys(scoring.GEO_FIELDS), geo_verdict=geo_verdict)
+    assert (v.verdict, v.flags) == ("yes", [])
+
+
+def test_unchecked_geography_does_not_push_a_card_to_no():
+    v = _evaluate({**OLD_ROW, "years_required_min": 6}, geo_verdict=None)
+    assert [f.code for f in v.flags] == ["years_gap", "geo_unchecked"]
+    assert v.verdict == "maybe" and v.reason.startswith("Просят 6+ лет")
 
 
 def test_compose_reasoning():

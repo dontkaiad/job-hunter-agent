@@ -847,9 +847,11 @@ def _with_highlight(conn: psycopg.Connection, item: WorkItem, deps: Deps,
         return None
     try:
         now = now_utc()
+        current = store.get_item(conn, item.id) or item      # the geo check has just written its verdict
         result = verdict_mod.evaluate(
             item.id, extracted, item.extract_mode, item.relevance_score, deps.profile,
             store.list_past_decisions(conn, now), now, deps.surface_threshold,
+            stored=json.loads(item.extracted_json or "{}"), geo_verdict=current.geo_verdict,
         )
         if result.verdict != scoring.VERDICT_YES:
             return None

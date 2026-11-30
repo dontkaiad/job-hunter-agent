@@ -360,6 +360,7 @@ VERDICT_RANK = {VERDICT_YES: 0, VERDICT_MAYBE: 1, VERDICT_NO: 2}
 FLAG_BLOCK = "block"        # any one -> no
 FLAG_SOFT = "soft"          # one -> maybe, SOFT_FLAGS_FOR_NO or more -> no
 FLAG_BADGE = "badge"        # shown, never counted
+FLAG_CAP = "cap"            # something was not checked: never above maybe, not counted towards no
 
 SOFT_FLAGS_FOR_NO = 2
 SALARY_FROM_BLOCK_RATIO = 0.6   # a «from X» below this share of the floor blocks, above it is soft
@@ -373,7 +374,7 @@ _CURRENCY_SIGNS = {"RUB": "₽", "EUR": "€"}
 @dataclass(frozen=True)
 class Flag:
     code: str
-    kind: str       # FLAG_BLOCK | FLAG_SOFT | FLAG_BADGE
+    kind: str       # FLAG_BLOCK | FLAG_SOFT | FLAG_CAP | FLAG_BADGE
     text: str
 
 
@@ -485,6 +486,19 @@ def geo_excluded_flag(ru_excluded: Optional[bool], requirement: Optional[str], w
     return Flag("geo_excluded", FLAG_SOFT, f"Не берут из РФ: {what}")
 
 
+# the extraction fields the geography flags read; a card extracted before them has no such keys
+GEO_FIELDS = ("ru_excluded", "job_country", "work_format")
+
+
+def geo_unchecked_flag(extraction_keys, geo_verdict: Optional[str]) -> Optional[Flag]:
+    """CAP: nobody checked where the candidate has to be. Either the stored extraction lacks a key of
+    GEO_FIELDS (a null value is an answer, a missing key is not), or the geo guard left no verdict (it
+    never ran, or its call failed)."""
+    if geo_verdict and all(key in extraction_keys for key in GEO_FIELDS):
+        return None
+    return Flag("geo_unchecked", FLAG_CAP, "Гео не проверено")
+
+
 def already_applied_flag(when) -> Optional[Flag]:
     """``when``: the datetime of an earlier application to the same vacancy (repeats.py)."""
     if when is None:
@@ -573,14 +587,15 @@ def compute_verdict(flags, score: Optional[float], threshold: float):
     """(verdict, main reason). PURE.
 
     no: any blocking flag, SOFT_FLAGS_FOR_NO or more soft ones, or a score below the surface
-    threshold (an unscored card is not "below"). maybe: exactly one soft flag. yes: the rest.
-    The reason is the first of: blocking flag, soft flag, score."""
+    threshold (an unscored card is not "below"). maybe: exactly one soft flag, or any cap flag. yes: the
+    rest. The reason is the first of: blocking flag, soft flag, score, cap flag."""
     blocking = [f for f in flags if f.kind == FLAG_BLOCK]
     soft = [f for f in flags if f.kind == FLAG_SOFT]
+    cap = [f for f in flags if f.kind == FLAG_CAP]
     low = score is not None and clamp_score(score) < threshold
     if blocking or len(soft) >= SOFT_FLAGS_FOR_NO or low:
         verdict = VERDICT_NO
-    elif soft:
+    elif soft or cap:
         verdict = VERDICT_MAYBE
     else:
         verdict = VERDICT_YES
@@ -590,6 +605,8 @@ def compute_verdict(flags, score: Optional[float], threshold: float):
         reason = soft[0].text
     elif low:
         reason = f"скор {clamp_score(score)} ниже порога {threshold:g}"
+    elif cap:
+        reason = cap[0].text
     else:
         reason = "стоп-факторов нет"
     return verdict, reason

@@ -253,12 +253,13 @@ def get_profile() -> Profile:
     return load_profile()
 
 
-def _verdict_of(item, ex: ExtractResult, profile, history, now, threshold) -> Optional[verdict_mod.Verdict]:
+def _verdict_of(item, ex: ExtractResult, data: dict, profile, history, now,
+                threshold) -> Optional[verdict_mod.Verdict]:
     """The apply verdict of one row, or None when the decision is no longer open."""
     if item.state not in verdict_mod.PENDING_STATES:
         return None
     return verdict_mod.evaluate(item.id, ex, item.extract_mode, item.relevance_score, profile,
-                                history, now, threshold)
+                                history, now, threshold, stored=data, geo_verdict=item.geo_verdict)
 
 
 def get_conn(config: Config = Depends(get_config)) -> Iterator[psycopg.Connection]:
@@ -478,7 +479,7 @@ def get_pipeline(
     history = (store.list_past_decisions(conn, now)
                if any(it.state in verdict_mod.PENDING_STATES for it in items) else [])
     for item in items:
-        ex, _ = _parse_extracted(item.extracted_json)
+        ex, data = _parse_extracted(item.extracted_json)
 
         # remote filter (parsed from the blob; tri-state None passes through).
         if remote is not None and ex.remote is not remote:
@@ -492,7 +493,7 @@ def get_pipeline(
             if q_lower not in haystack:
                 continue
 
-        v = _verdict_of(item, ex, profile, history, now, config.surface_threshold)
+        v = _verdict_of(item, ex, data, profile, history, now, config.surface_threshold)
         out.append(
             PipelineItem(
                 verdict=v.verdict if v else None,
@@ -546,7 +547,7 @@ def _build_item_detail(
     v = None
     if item.state in verdict_mod.PENDING_STATES:
         now = now_utc()
-        v = _verdict_of(item, ex, profile or get_profile(), store.list_past_decisions(conn, now), now,
+        v = _verdict_of(item, ex, data, profile or get_profile(), store.list_past_decisions(conn, now), now,
                         (config or get_config()).surface_threshold)
         # «Обоснование»: the code's verdict line first, the stored model text, then the flags.
         reasoning = verdict_mod.compose_reasoning(

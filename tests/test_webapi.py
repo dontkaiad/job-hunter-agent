@@ -580,7 +580,8 @@ def test_pipeline_minimal_extracted_json_missing_keys(client, conn):
     detail = client.get(f"/api/items/{item_id}").json()
     assert detail["benefits"] == []
     # no stored model text: «Обоснование» is the code's verdict line alone (the card is still waiting)
-    assert detail["reasoning"] == "Откликаться: да — стоп-факторов нет"
+    # an extraction this old has no geography fields: never above «maybe»
+    assert detail["reasoning"] == "Откликаться: под вопросом — Гео не проверено\n⚠️ Гео не проверено"
     assert detail["draft"] is None
     assert detail["research"] is None
 
