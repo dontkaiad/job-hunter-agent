@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 # Resolve the config/ directory relative to the repo root (one level above this
 # package), so the loader works regardless of the current working directory.
@@ -74,6 +74,7 @@ class WorkParagraph:
     who_en: str = ""
     fits: str = ""
     role: str = ""
+    must_include: Tuple[str, ...] = ()      # achievement ids every letter of this variant carries
 
 
 @dataclass(frozen=True)
@@ -224,7 +225,8 @@ def _parse_letter_work(raw: Any) -> List[WorkParagraph]:
             seen.add(pid)
             out.append(WorkParagraph(id=pid, ru=" ".join(ru.split()), en=" ".join(en.split()),
                                      who_ru=" ".join(who_ru.split()), who_en=" ".join(who_en.split()),
-                                     fits=_as_str(entry.get("for")), role=_as_str(entry.get("role")).lower()))
+                                     fits=_as_str(entry.get("for")), role=_as_str(entry.get("role")).lower(),
+                                     must_include=tuple(_as_list(entry.get("must_include")))))
     return out
 
 

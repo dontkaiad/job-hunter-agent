@@ -20,16 +20,20 @@ from .profile import Profile
 
 LETTER_MAX_TOKENS = 400
 WORDS_MAX = {"ru": 180, "en": 200}
-QUOTE_MAX_WORDS, QUOTE_MIN_WORDS = 12, 2
+QUOTE_MAX_WORDS, QUOTE_MIN_WORDS = 15, 2
 _GREETING = {"ru": "Здравствуйте!", "en": "Hello,"}
 _TASK_SENTENCE = {"ru": "Меня заинтересовала задача: «{quote}».", "en": 'What caught my attention: "{quote}".'}
 # neutral lead-ins by position: they say nothing about how one achievement relates to another
 _LEAD_INS = {"ru": ("Например,", "Также", "Кроме того,"), "en": ("For example,", "Also,", "In addition,")}
 _CYRILLIC_SHARE_RU = 0.2          # a Russian posting is full of Latin tool names
+# a company that makes models reads its own first in the list of models
+_OWN_MODELS = (("openai", ("GPT", "OpenAI")), ("anthropic", ("Claude",)), ("google", ("Gemini",)))
+_MODEL = r"(?:Claude|GPT|Gemini|OpenAI)"
+_MODEL_LIST_RE = re.compile(_MODEL + r"(?:(?:\s*,\s*|\s+and\s+|\s+и\s+)" + _MODEL + r")+")
 
 # the vacancy's title decides the variant when it says clearly enough; checked in this order
 _ROLE_BY_TITLE = (
-    ("backend", re.compile(r"back[\s-]?end|б[эе]к[\s-]?[эе]нд|integrat|интегра|(?<![a-z])api(?![a-z])", re.IGNORECASE)),
+    ("backend", re.compile(r"back[\s-]?end|б[эе]к[\s-]?[эе]нд|(?<![a-z])api(?![a-z])", re.IGNORECASE)),
     ("client", re.compile(r"forward[\s-]?deployed|(?<![a-z])fde(?![a-z])|solutions?(?![a-z])|consult|консульт|"
                           r"customer|клиентск|заказчик", re.IGNORECASE)),
 )
@@ -145,7 +149,9 @@ def task_sentence(quote: Optional[str], lang: str) -> str:
 
 def join_lead_in(lead_in: str, phrase: str) -> str:
     """A lead-in and the profile's phrase as one sentence. The phrase's words stay; only its first letter
-    goes lower-case when the sentence continues into it («I» stays). PURE."""
+    goes lower-case when the sentence continues into it («I» stays; «Also,» goes behind it). PURE."""
+    if lead_in == "Also," and phrase.startswith("I "):
+        return "I also " + phrase[2:]
     if len(phrase) > 1 and phrase[0].isupper() and phrase[1].islower():
         phrase = phrase[0].lower() + phrase[1:]
     return f"{lead_in} {phrase}"
@@ -164,7 +170,42 @@ def parse(data: Any, profile: Profile) -> Tuple[List[Any], Optional[Any], Any]:
     return chosen, work, data.get("quote")
 
 
-def assemble(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, profile: Profile) -> str:
+def own_model_first(paragraph: str, company: Optional[str]) -> str:
+    """The paragraph's list of models with the company's own one first; the separators stay where they
+    are. Unchanged for any other company. PURE."""
+    own = next((names for key, names in _OWN_MODELS
+                if re.search(r"(?<![a-z])" + key + r"(?![a-z])", company or "", re.IGNORECASE)), None)
+    found = _MODEL_LIST_RE.search(paragraph) if own else None
+    if not found:
+        return paragraph
+    parts = re.split("(" + _MODEL + ")", found.group(0))           # ["", name, sep, name, ..., ""]
+    models = parts[1::2]
+    first = next((m for m in models if m in own), None)
+    if not first:
+        return paragraph
+    parts[1::2] = [first] + [m for m in models if m != first]
+    return paragraph[:found.start()] + "".join(parts) + paragraph[found.end():]
+
+
+def work_paragraph(work: Any, lang: str, company: Optional[str]) -> str:
+    return own_model_first((work.ru if lang == "ru" else work.en).strip(), company)
+
+
+# 1. what a variant must carry
+def required(work: Any, profile: Profile) -> List[Any]:
+    by_id = {a.id: a for a in usable(profile)}
+    return [by_id[i] for i in getattr(work, "must_include", ()) if i in by_id]
+
+
+def with_required(chosen: Sequence[Any], work: Any, profile: Profile) -> List[Any]:
+    """Three at most: the model's choice, most relevant first, then what the variant must carry. PURE."""
+    must = required(work, profile)
+    others = [a for a in chosen if a not in must]
+    return others[:max(0, 3 - len(must))] + must
+
+
+def assemble(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, profile: Profile,
+             company: Optional[str] = None) -> str:
     """greeting; who I am and the vacancy's task; the achievements; what I do and why; the ending. PURE."""
     sentences = []
     for lead_in, achievement in zip(_LEAD_INS[lang], chosen):
@@ -173,7 +214,7 @@ def assemble(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, 
         sentences.append(sentence if sentence.endswith((".", "!", "?")) else sentence + ".")
     who = (work.who_ru if lang == "ru" else work.who_en).strip()
     opening = " ".join(p for p in (who, task_sentence(quote, lang)) if p)
-    paragraphs = [_GREETING[lang], opening, " ".join(sentences), (work.ru if lang == "ru" else work.en).strip(),
+    paragraphs = [_GREETING[lang], opening, " ".join(sentences), work_paragraph(work, lang, company),
                   profile.letter_ending[lang].strip()]
     return "\n\n".join(p for p in paragraphs if p)
 
@@ -183,13 +224,16 @@ def word_count(letter: str) -> int:
     return len(re.findall(r"[^\W_]+(?:[-’'][^\W_]+)*", re.sub(r"https?://\S+", "", letter or "")))
 
 
-def fit(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, profile: Profile) -> Tuple[str, List[Any]]:
-    """The letter and the achievements it holds: over the word limit the third, least relevant one goes. PURE."""
+def fit(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, profile: Profile,
+        company: Optional[str] = None) -> Tuple[str, List[Any]]:
+    """The letter and the achievements it holds. Over the word limit the least relevant one goes, never one
+    the variant must carry, and never below two. PURE."""
     chosen = list(chosen)
-    text = assemble(chosen, work, quote, lang, profile)
-    if word_count(text) > WORDS_MAX[lang] and len(chosen) > 2:
-        chosen = chosen[:2]
-        text = assemble(chosen, work, quote, lang, profile)
+    text = assemble(chosen, work, quote, lang, profile, company)
+    optional = [a for a in chosen if a not in required(work, profile)]
+    if word_count(text) > WORDS_MAX[lang] and len(chosen) > 2 and optional:
+        chosen.remove(optional[-1])
+        text = assemble(chosen, work, quote, lang, profile, company)
     return text, chosen
 
 
@@ -205,10 +249,21 @@ def violations(chosen: Sequence[Any], text: str, lang: str) -> List[str]:
 
 # --- the call ----------------------------------------------------------------
 
-def tool(profile: Profile, ask_variant: bool = True) -> Dict[str, Any]:
+def _choice(profile: Profile, work: Any) -> Tuple[List[Any], int, int]:
+    """(what the model chooses from, at least, at most): code adds what a known variant must carry."""
+    must = required(work, profile) if work else []
+    if not must:
+        return usable(profile), 2, 3
+    pool = [a for a in usable(profile) if a not in must]
+    most = min(3 - len(must), len(pool))
+    return pool, most, most
+
+
+def tool(profile: Profile, ask_variant: bool = True, work: Any = None) -> Dict[str, Any]:
+    pool, least, most = _choice(profile, work)
     properties: Dict[str, Any] = {
-        "achievements": {"type": "array", "minItems": 2, "maxItems": 3,
-                         "items": {"type": "string", "enum": [a.id for a in usable(profile)]},
+        "achievements": {"type": "array", "minItems": least, "maxItems": most,
+                         "items": {"type": "string", "enum": [a.id for a in pool]},
                          "description": "Ids, most relevant to this vacancy first."},
         "quote": {"type": "string", "description": "One short task of the vacancy, character for character."},
     }
@@ -222,14 +277,16 @@ def tool(profile: Profile, ask_variant: bool = True) -> Dict[str, Any]:
     }
 
 
-def system_prompt(profile: Profile, ask_variant: bool = True) -> str:
+def system_prompt(profile: Profile, ask_variant: bool = True, work: Any = None) -> str:
     """PURE. Generic rules; the candidate's data comes from the profile."""
-    achievements = "\n".join(f"- id={a.id}: {a.ru}" for a in usable(profile))
+    pool, least, most = _choice(profile, work)
+    how_many = str(most) if least == most else f"{least}-{most}"
+    achievements = "\n".join(f"- id={a.id}: {a.ru}" for a in pool)
     variants = "\n".join(f"- id={w.id} (for: {w.fits or 'any role'})" for w in profile.letter_work)
     return (
         "You help assemble a cover letter from ready texts. You write NO text of your own. Answer only by "
         "calling `submit_letter`.\n"
-        "- achievements: the ids of the 2-3 that matter most for THIS vacancy's tasks, most relevant first.\n"
+        f"- achievements: the ids of the {how_many} that matter most for THIS vacancy's tasks, most relevant first.\n"
         f"- quote: ONE task the candidate would work on in this job, copied CHARACTER FOR CHARACTER from the "
         f"vacancy, {QUOTE_MIN_WORDS} to {QUOTE_MAX_WORDS} words, a piece of one line: from the tasks or "
         "responsibilities, not a requirement for the candidate, not a condition, not a title. Never translate "
@@ -256,8 +313,8 @@ def compose(client: Any, extracted: Any, raw_text: str, fetched_text: Optional[s
     lang = letter_lang(posting)
     by_title = variant_by_title(extracted.title, profile)
     ask = by_title is None
-    spec = tool(profile, ask)
-    system, user = system_prompt(profile, ask), user_prompt(extracted, posting, research)
+    spec = tool(profile, ask, by_title)
+    system, user = system_prompt(profile, ask, by_title), user_prompt(extracted, posting, research)
     problems: List[str] = []
     rejected: List[List[str]] = []
     for attempt in (1, 2):
@@ -268,8 +325,10 @@ def compose(client: Any, extracted: Any, raw_text: str, fetched_text: Optional[s
         chosen, named, quoted = parse(data, profile)
         work = by_title or named or profile.letter_work[0]
         quote, quote_status = check_quote(quoted, posting, profile)
-        text, chosen = fit(chosen, work, quote, lang, profile)
-        problems = violations(chosen, text, lang)
+        picked = with_required(chosen, work, profile)
+        text, picked = fit(picked, work, quote, lang, profile, extracted.company)
+        problems = violations(picked, text, lang)
+        chosen = picked
         if not problems:
             break
         rejected.append(problems)

@@ -94,7 +94,8 @@ def test_an_english_vacancy_gets_the_english_texts():
     work = PROFILE.letter_work[0]
     assert out["lang"] == "en" and out["text"].startswith("Hello,\n\n")
     assert f'{work.who_en} What caught my attention: "Build the assistant our support team works with every day".' in out["text"]
-    assert "For example, I built" in out["text"] and "Also, I moved" in out["text"] and out["text"].endswith(ENDING["en"])
+    assert "For example, I built" in out["text"] and "I also moved" in out["text"] and out["text"].endswith(ENDING["en"])
+    assert "Also, I" not in out["text"]
 
 
 def test_three_achievements_get_neutral_lead_ins():
@@ -111,7 +112,7 @@ def test_unknown_ids_repeats_and_hidden_phrases_are_ignored():
 
 @pytest.mark.parametrize("title, variant", [
     ("Python Backend / AI Engineer", "backend"), ("Back-end разработчик", "backend"), ("Бэкенд-инженер LLM", "backend"),
-    ("AI Integrator", "backend"), ("AI-интегратор", "backend"), ("LLM API Engineer", "backend"),
+    ("LLM API Engineer", "backend"),
     ("Forward Deployed Engineer", "client"), ("FDE", "client"), ("Solutions Architect", "client"),
     ("AI-консультант", "client"), ("Customer Engineer, AI", "client"), ("Инженер по работе с заказчиками", "client"),
 ])
@@ -122,7 +123,7 @@ def test_the_title_decides_the_variant_and_the_model_is_not_asked(title, variant
 
 
 @pytest.mark.parametrize("title", ["AI Engineer", "Applied AI Engineer", "Rapid Prototyping Engineer", "Capital Markets ML",
-                                   "", None])
+                                   "AI Integrator", "AI-интегратор", "Integration Engineer", "", None])
 def test_otherwise_the_model_chooses(title):
     out, client = _compose({**ANSWER, "variant": "client"}, title=title)
     assert (out["variant"], out["chosen_by"]) == ("client", "model")
@@ -132,6 +133,80 @@ def test_otherwise_the_model_chooses(title):
 def test_an_unnamed_variant_falls_back_to_the_first():
     out, _ = _compose({**ANSWER, "variant": "nope"})
     assert (out["variant"], out["chosen_by"]) == ("agents", "default")
+
+
+# --- what a variant must carry ----------------------------------------------------
+
+def _with_must(**client_extra):
+    variants = [_variant("agents"), {**_variant("client", "client", "решения"), "must_include": ["team"], **client_extra}]
+    return parse_profile({"letter": {"ending": ENDING, "about_work": variants}, "achievements": [
+        {"id": i, "ru": f"Сделала {i}.", "en": f"I did {i}."} for i in ("bot", "search", "evals", "team")]})
+
+
+def test_a_variant_chosen_by_title_carries_its_achievement_and_the_model_picks_two_more():
+    p = _with_must()
+    out, client = _compose({"achievements": ["bot", "evals"], "quote": ""}, title="Forward Deployed Engineer", profile=p)
+    assert out["achievements"] == ["bot", "evals", "team"] and "Кроме того, сделала team." in out["text"]
+    spec = client.calls[0][2]["input_schema"]["properties"]["achievements"]
+    assert (spec["minItems"], spec["maxItems"], spec["items"]["enum"]) == (2, 2, ["bot", "search", "evals"])
+    assert "the ids of the 2 that matter" in client.calls[0][0] and "id=team" not in client.calls[0][0]
+
+
+@pytest.mark.parametrize("picked, expected", [
+    (["bot", "search", "evals"], ["bot", "search", "team"]), (["team", "bot", "search"], ["bot", "search", "team"]),
+    (["bot"], ["bot", "team"]),
+])
+def test_a_variant_chosen_by_the_model_gets_it_too(picked, expected):
+    out, _ = _compose({"achievements": picked, "variant": "client", "quote": ""}, profile=_with_must())
+    assert out["achievements"] == expected and out["warnings"] == []
+
+
+def test_other_variants_are_left_to_the_model():
+    out, client = _compose({"achievements": ["bot", "evals"], "variant": "agents", "quote": ""}, profile=_with_must())
+    assert out["achievements"] == ["bot", "evals"] and "сделала team" not in out["text"]
+
+
+def test_the_required_achievement_survives_the_length_cut():
+    long = " ".join(["слово"] * 160)
+    p = _with_must(ru=long, en=long)
+    two = letter.assemble(letter.with_required(letter.usable(p)[:2], p.letter_work[1], p)[1:], p.letter_work[1], None, "ru", p)
+    long = " ".join(["слово"] * (160 + letter.WORDS_MAX["ru"] - letter.word_count(two)))
+    p = _with_must(ru=long, en=long)
+    out, _ = _compose({"achievements": ["bot", "search"], "quote": ""}, title="FDE", profile=p)
+    assert out["achievements"] == ["bot", "team"] and out["warnings"] == []
+
+
+def test_an_unknown_required_id_is_ignored():
+    p = _with_must(must_include=["nope"])
+    out, _ = _compose({"achievements": ["bot", "search", "evals"], "quote": ""}, title="FDE", profile=p)
+    assert out["achievements"] == ["bot", "search", "evals"]
+
+
+# --- the company's own model first ------------------------------------------------
+
+@pytest.mark.parametrize("text, company, expected", [
+    ("I use Claude, Gemini and GPT, and more.", "OpenAI", "I use GPT, Claude and Gemini, and more."),
+    ("I use Claude, GPT and Gemini.", "Google DeepMind", "I use Gemini, Claude and GPT."),
+    ("Использую Claude, Gemini и OpenAI, экспериментирую.", "OpenAI", "Использую OpenAI, Claude и Gemini, экспериментирую."),
+    ("подключаю модели Claude, GPT и Gemini по API", "openai", "подключаю модели GPT, Claude и Gemini по API"),
+    ("I use Claude, GPT and Gemini.", "Anthropic", "I use Claude, GPT and Gemini."),
+    ("I use Claude, GPT and Gemini.", "Examplesoft", "I use Claude, GPT and Gemini."),
+    ("I use Claude, GPT and Gemini.", None, "I use Claude, GPT and Gemini."),
+    ("I use Claude, GPT and Gemini.", "Googleplex Bakery", "I use Claude, GPT and Gemini."),
+    ("I use Claude daily.", "OpenAI", "I use Claude daily."),
+])
+def test_the_companys_own_model_comes_first(text, company, expected):
+    assert letter.own_model_first(text, company) == expected
+
+
+def test_the_letter_to_a_model_maker_lists_its_model_first():
+    variant = {**_variant("agents"), "ru": "Использую Claude, GPT и Gemini.", "en": "I use Claude, GPT and Gemini."}
+    p = parse_profile({"letter": {"ending": ENDING, "about_work": [variant]},
+                       "achievements": [{"id": i, "ru": f"Сделала {i}.", "en": f"I did {i}."} for i in ("a", "b")]})
+    client = LetterLLM({"achievements": ["a", "b"], "quote": ""})
+    out = letter.compose(client, ExtractResult(title="Engineer", company="OpenAI", source_channel="@c"),
+                         "We hire engineers to build assistants.", None, None, "m", p)
+    assert "I use GPT, Claude and Gemini." in out["text"]
 
 
 # --- the quoted task --------------------------------------------------------------
@@ -188,6 +263,12 @@ def test_a_line_under_a_requirements_heading_is_not_a_task(heading):
     assert letter.check_quote("Практическая работа с очередями сообщений", posting, PROFILE) == \
         (None, "from a requirements section")
     assert letter.check_quote(TASK, posting, PROFILE) == (TASK, "used")
+
+
+@pytest.mark.parametrize("words, status", [(15, "used"), (16, "too long")])
+def test_a_quote_may_be_fifteen_words(words, status):
+    line = " ".join(f"задача{chr(1072 + i)}" for i in range(words))
+    assert letter.check_quote(line, f"Задачи:\n- {line}", PROFILE)[1] == status
 
 
 def test_quote_marks_inside_the_quote_do_not_clash():
