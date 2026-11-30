@@ -8,7 +8,7 @@ from job_hunter import llm, pipeline, research_fetch as rf, run, store, vacancy_
 from job_hunter.pipeline import Deps
 from job_hunter.states import EXTRACTED
 
-STUB_TELETYPE = "Remote AI Job\nhttps://teletype.in/@remote_ai_jobs/AbCdEf123"
+STUB_TELETYPE = "Remote AI Job\nhttps://teletype.in/@example_jobs/AbCdEf123"
 STUB_HABR = "Vacancy\nhttps://career.habr.com/vacancies/1000123456"
 LONG = "We build LLM products and need an engineer to own prompts, RAG and evals. " * 8
 

@@ -34,3 +34,6 @@
 !frontend/src/assets/favicon.local.png
 !frontend/src/assets/favicon.local.ico
 !frontend/src/assets/favicon.local.svg
+
+# the one exclusion after the list: real data kept for local evals is never baked in
+**/*.local.json

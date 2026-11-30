@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LINES = [l.strip() for l in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()]
 RULES = [l for l in LINES if l and not l.startswith("#")]
 ALLOW = [l[1:] for l in RULES if l.startswith("!")]
+DENY_AFTER = [l for l in RULES[1:] if not l.startswith("!")]
 
 
 def _regex(pattern):
@@ -18,11 +19,11 @@ def _regex(pattern):
 
 
 def allowed(path):
-    return any(_regex(p).match(path) for p in ALLOW)
+    return any(_regex(p).match(path) for p in ALLOW) and not any(_regex(p).match(path) for p in DENY_AFTER)
 
 
 def test_everything_is_excluded_first():
-    assert RULES[0] == "*" and all(r.startswith("!") for r in RULES[1:])
+    assert RULES[0] == "*" and DENY_AFTER == ["**/*.local.json"] and RULES[-1] == DENY_AFTER[0]
 
 
 def test_every_file_the_app_and_the_dashboard_need_is_listed():
@@ -42,6 +43,7 @@ def test_every_file_the_app_and_the_dashboard_need_is_listed():
     ".env", "config/profile.local.yaml", "config/profile.local.yaml.bak", "config/competencies.local.yaml",
     "backups/pipeline_20260101.sql", "job_hunter/notes.txt", "job_hunter/profile.py.bak", "scripts/dump.sql",
     "data/job_hunter.db", "evals/private.yaml", "frontend/src/assets/photo.png", "notes.md",
+    "evals/synthetic/real.local.json", "evals/results/run.local.json",
 ])
 def test_private_files_and_copies_are_not_listed(path):
     assert not allowed(path)

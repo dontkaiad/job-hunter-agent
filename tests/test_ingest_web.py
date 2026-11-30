@@ -346,19 +346,19 @@ def test_visible_text_url_anchor_not_double_printed():
 
 
 def test_repeated_anchor_deduped_once():
-    """The remote_ai_jobs getonbrd case: the same href repeated across several
+    """The example_jobs getonbrd case: the same href repeated across several
     👉/👈 anchors must appear exactly ONCE in raw_text (deduped by URL)."""
     url = "https://www.getonbrd.com/empleos/ml-engineer-acme"
     anchors = "".join(
         f'<a href="{url}">( Job Description &amp; Apply )</a> ' for _ in range(5)
     )
     html = (
-        '<div class="tgme_widget_message js-widget_message" data-post="remote_ai_jobs/55">'
+        '<div class="tgme_widget_message js-widget_message" data-post="example_jobs/55">'
         '<div class="tgme_widget_message_text js-message_text">'
         'ML Engineer at Acme<br>' + anchors +
         '</div></div>'
     )
-    msgs = web.parse_channel_html(html, "@remote_ai_jobs")
+    msgs = web.parse_channel_html(html, "@example_jobs")
     raw = msgs[0].raw_text
     assert raw.count(url) == 1
     assert rf.select_primary_url(_Extracted(), raw) == url

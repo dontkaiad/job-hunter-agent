@@ -33,3 +33,14 @@ had, with no trace. This is how the geo guard lost its `eligibility` block and s
 - The containers read these files at start: after a copy, `docker compose up -d --force-recreate`.
 
 A deploy checklist, wherever it is kept, has this diff as its own step before the copy step.
+
+## Fixtures and eval results: synthetic or anonymised only
+
+This repository is public.
+
+- Everything in git under `evals/synthetic/` and `evals/results/`, in test fixtures, and in write-ups
+  that repeat them is invented or anonymised: no real posting text, company, employer domain or
+  channel name.
+- Real ones live only in `*.local.json` files, which git and the image both ignore.
+- A script that saves a result anonymises the names itself (`evals/common.anonymize_hosts`). Fixing
+  the file by hand after a run does not count: the next run would bring them back.

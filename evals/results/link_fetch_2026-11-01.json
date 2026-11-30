@@ -1,5 +1,5 @@
 {
-  "_note": "Output of the script, run on production (read-only DB, paid API) on 2026-11-01 at commit 49b4733; aggregates only. No hand-edited numbers. Dry-run: nothing written to the DB. Haiku, temperature 0, no Sonnet corridor judge.",
+  "_note": "Output of the script, run on production (read-only DB, paid API) on 2026-11-01 at commit 49b4733; aggregates only. No hand-edited numbers. Dry-run: nothing written to the DB. Haiku, temperature 0, no Sonnet corridor judge. Host names were replaced by host_N afterwards (2026-11-30); the numbers are unchanged.",
   "candidates": 8,
   "fetch_status": {
     "ok": 7,
@@ -13,23 +13,23 @@
     "25-59": 2
   },
   "by_host": {
-    "euremotejobs.com": {
-      "failed": 1
-    },
-    "seoulstart.com": {
-      "ok / insufficient_content (stays parked)": 1
-    },
-    "teletype.in": {
+    "host_1": {
       "ok / <25 (would be deleted)": 3
     },
-    "www.get.it": {
+    "host_2": {
+      "failed": 1
+    },
+    "host_3": {
       "ok / 25-59": 1
     },
-    "www.opentrain.ai": {
+    "host_4": {
+      "ok / 25-59": 1
+    },
+    "host_5": {
       "ok / <25 (would be deleted)": 1
     },
-    "yoailabs.careers-page.com": {
-      "ok / 25-59": 1
+    "host_6": {
+      "ok / insufficient_content (stays parked)": 1
     }
   }
 }
