@@ -127,8 +127,14 @@ achievements:
     ru: "Перевела поиск по документам на гибридный: доля найденного выросла с 60% до 90%."
     en: "I moved document search to hybrid retrieval: the share found rose from 60% to 90%."
 
-# The ending is appended by code exactly as written here; the model never writes it.
+# about_work: ready «what I build, with what, what matters to me» paragraphs, a few by role type; the model picks
+# one by id. The ending is appended by code exactly as written here; the model writes neither.
 letter:
+  about_work:
+    - id: backend
+      for: "backend, integrations"
+      ru: "Делаю сервисы и интеграции от схемы данных до запуска. Мне важно, чтобы ими пользовались."
+      en: "I build services and integrations from the data model to launch. I care that people use them."
   ending:
     ru: "Буду рад обсудить задачи проекта.\nПортфолио: https://example.test/apply"
     en: "I'd be glad to discuss the project.\nPortfolio: https://example.test/apply"

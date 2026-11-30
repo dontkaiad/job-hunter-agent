@@ -23,7 +23,7 @@ PROFILE = parse_profile({
     "hands_on": ["LLM assistants: Claude and Gemini APIs", "RAG search: Qdrant", "React dashboards, backend services"],
     "in_development": ["local models (Ollama): experimenting"],
     "never_claim": ["fine-tuning"],
-    "stack": ["Python", "Docker"],
+    "stack": ["Python (AI-assisted)", "Claude / Gemini", "Qdrant", "Docker", "Zorblat"],
     "achievements": [
         {"id": "bot", "ru": "Сделала помощника поддержки для парка из 12 000+ устройств: он решает около 41% обращений L1.",
          "en": "I built a support assistant for a fleet of 12,000+ devices: it resolves about 41% of L1 tickets."},
@@ -32,16 +32,18 @@ PROFILE = parse_profile({
         {"id": "team", "ru": "Руководила разработкой в команде из трёх человек.",
          "en": "I led development in a team of three."},
     ],
-    "letter": {"ending": ENDING},
+    "letter": {"ending": ENDING, "about_work": [
+        {"id": "agents", "for": "agents, search",
+         "ru": "Самостоятельно делаю ассистентов и поиск на Claude, экспериментирую с локальными моделями. Мне важно, чтобы этим пользовались.",
+         "en": "On my own I build assistants and search with Claude and experiment with local models. I care that people use them."},
+        {"id": "backend", "for": "backend", "ru": "Делаю сервисы и интеграции. Мне важно, чтобы их было легко поддерживать.",
+         "en": "I build services and integrations. I care that they are easy to maintain."}]},
     "salary_floor_rub": 1, "years_experience": {"ai": 1},
 })
 POSTING = "Ищем инженера: AI-ассистент поддержки и поиск по базе знаний. Examplesoft."
-PARTS = {
-    "who": "Я AI-инженер и делаю сервисы с LLM для поддержки клиентов.",
-    "achievements": [{"id": "bot", "lead_in": "Например, я"}, {"id": "search", "lead_in": "В другом проекте"}],
-    "tools": "Самостоятельно делаю ассистентов и поиск на Claude и Qdrant.",
-    "value": "Мне важно, чтобы решением пользовались.",
-}
+WHO = "Я AI-инженер и делаю сервисы с LLM для поддержки клиентов."
+PARTS = {"who": WHO, "achievements": ["bot", "search"], "work": "agents"}
+EN_PARTS = {"who": "I am an AI engineer building support services.", "achievements": ["bot", "search"], "work": "backend"}
 
 
 class LetterLLM:
@@ -71,25 +73,35 @@ def test_the_letter_is_assembled_by_code():
     assert out["warnings"] == [] and out["attempts"] == 1 and out["achievements"] == ["bot", "search"]
     assert out["text"] == "\n\n".join([
         "Здравствуйте!",
-        PARTS["who"],
-        "Например, я сделала помощника поддержки для парка из 12 000+ устройств: он решает около 41% обращений L1. "
-        "В другом проекте перевела поиск на новую модель: оценка выросла с 0,33 до 0,71.",
-        f"{PARTS['tools']} {PARTS['value']}",
+        WHO,
+        "Например, сделала помощника поддержки для парка из 12 000+ устройств: он решает около 41% обращений L1. "
+        "Также перевела поиск на новую модель: оценка выросла с 0,33 до 0,71.",
+        PROFILE.letter_work[0].ru,
         ENDING["ru"],
     ])
-    assert client.calls[0][3]["model"] == "model-x" and client.calls[0][2]["name"] == "submit_letter"
-    assert client.calls[0][2]["input_schema"]["properties"]["achievements"]["items"]["properties"]["id"]["enum"] == \
-        ["bot", "search", "team"]
+    assert client.calls[0][3]["model"] == "model-x"
+    schema = client.calls[0][2]["input_schema"]["properties"]
+    assert set(schema) == {"who", "achievements", "work"}          # no field for anything else
+    assert schema["achievements"]["items"]["enum"] == ["bot", "search", "team"] and schema["work"]["enum"] == ["agents", "backend"]
 
 
-def test_an_english_vacancy_gets_the_english_phrases_and_ending():
-    answer = {"who": "I am an AI engineer building support services.",
-              "achievements": [{"id": "bot", "lead_in": "For example,"}, {"id": "search", "lead_in": "Elsewhere,"}],
-              "tools": "I build assistants with Claude and Qdrant.", "value": "I care that people use what I ship."}
-    out, _ = _compose(answer, posting="AI engineer wanted: a support assistant. Remote.")
+def test_an_english_vacancy_gets_the_english_texts_and_i_keeps_its_capital():
+    out, _ = _compose(EN_PARTS, posting="AI engineer wanted: a support assistant. Remote.")
     assert out["lang"] == "en" and out["warnings"] == [] and out["text"].startswith("Hello,\n\n")
-    assert "For example, I built a support assistant" in out["text"]          # «I» keeps its capital
+    assert "For example, I built a support assistant" in out["text"] and "Also, I moved search" in out["text"]
+    assert " I I " not in out["text"] and out["work"] == "backend" and PROFILE.letter_work[1].en in out["text"]
     assert out["text"].endswith(ENDING["en"])
+
+
+def test_three_achievements_get_neutral_lead_ins():
+    out, _ = _compose({**PARTS, "achievements": ["bot", "search", "team"]})
+    assert "Кроме того, руководила разработкой" in out["text"]
+    for relating in ("том же", "другом проекте", "Параллельно", "этого"):
+        assert relating not in out["text"]
+
+
+def test_an_unknown_paragraph_falls_back_to_the_first():
+    assert _compose({**PARTS, "work": "nope"})[0]["work"] == "agents"
 
 
 @pytest.mark.parametrize("ending", [
@@ -97,26 +109,41 @@ def test_an_english_vacancy_gets_the_english_phrases_and_ending():
     "Моё портфолио: https://evil.test", "Свяжитесь со мной.", "С уважением, Анна.",
 ])
 def test_an_ending_the_model_wrote_anyway_is_removed(ending):
-    out, _ = _compose({**PARTS, "value": f"{PARTS['value']} {ending}"})
+    out, _ = _compose({**PARTS, "who": f"{WHO} {ending}"})
     assert ending.rstrip(".!") not in out["text"] and out["text"].count("Буду рада") == 1
-    assert out["text"].endswith(ENDING["ru"])
+    assert out["text"].endswith(ENDING["ru"]) and out["warnings"] == []
 
 
 def test_a_greeting_the_model_wrote_is_not_doubled():
-    out, _ = _compose({**PARTS, "who": "Здравствуйте! " + PARTS["who"]})
-    assert out["text"].count("Здравствуйте") == 1
+    assert _compose({**PARTS, "who": "Здравствуйте! " + WHO})[0]["text"].count("Здравствуйте") == 1
 
 
 def test_unknown_ids_and_repeats_are_ignored_and_three_is_the_most():
-    picks = [{"id": "nope", "lead_in": ""}, {"id": "bot", "lead_in": ""}, {"id": "bot", "lead_in": ""},
-             {"id": "search", "lead_in": ""}, {"id": "team", "lead_in": ""}]
-    out, _ = _compose({**PARTS, "achievements": picks})
+    out, _ = _compose({**PARTS, "achievements": ["nope", "bot", "bot", "search", "team", {"id": "bot"}]})
     assert out["achievements"] == ["bot", "search", "team"]
 
 
-def test_a_long_lead_in_is_dropped():
-    out, _ = _compose({**PARTS, "achievements": [{"id": "bot", "lead_in": "слово " * 40}, PARTS["achievements"][1]]})
-    assert "слово" not in out["text"] and "Сделала помощника" in out["text"]
+# --- the length -------------------------------------------------------------------
+
+def _long_profile(words):
+    long = " ".join(["слово"] * words)
+    return parse_profile({"gender": "female", "letter": {"ending": ENDING, "about_work": [{"id": "a", "ru": long, "en": long}]},
+                          "achievements": [{"id": i, "ru": f"Сделала {i}.", "en": f"I did {i}."} for i in ("x", "y", "z")]})
+
+
+def test_over_the_limit_the_third_achievement_goes():
+    # a paragraph sized so that two achievements fit the limit exactly and the third does not
+    two = _long_profile(1)
+    who, chosen, work = letter.parse({"who": WHO, "achievements": ["x", "y"], "work": "a"}, two)
+    filler = letter.WORDS_MAX - letter.word_count(letter.assemble(who, chosen, work, "ru", two)) + 1
+    out, client = _compose({"who": WHO, "achievements": ["x", "y", "z"], "work": "a"}, profile=_long_profile(filler))
+    assert out["achievements"] == ["x", "y"] and out["warnings"] == [] and len(client.calls) == 1
+    assert letter.word_count(out["text"]) <= letter.WORDS_MAX
+
+
+def test_still_too_long_is_marked():
+    out, client = _compose({"who": WHO, "achievements": ["x", "y"], "work": "a"}, profile=_long_profile(200))
+    assert len(client.calls) == 2 and any("объём" in w for w in out["warnings"])
 
 
 # --- numbers ----------------------------------------------------------------------
@@ -141,57 +168,68 @@ def test_a_number_in_the_models_own_sentence_rejects_the_letter(sentence):
 
 def test_twice_wrong_gives_a_draft_with_a_mark_outside_the_text():
     out, client = _compose({**PARTS, "who": "Работаю с LLM 5 лет."})
-    assert len(client.calls) == 2 and out["warnings"] == [
-        "числа в тексте модели (числа бывают только в готовых фразах профиля): 5"]
+    assert len(client.calls) == 2 and out["warnings"] == ["числа в тексте модели: 5"]
     assert "⚠" not in out["text"] and "Работаю с LLM 5 лет." in out["text"]
 
 
-@pytest.mark.parametrize("lang", ["ru", "en"])
-def test_every_number_of_an_assembled_letter_is_in_the_achievements(lang):
-    out, _ = _compose(PARTS)
-    phrases = [getattr(a, lang) for a in PROFILE.achievements]
-    letter_without_ending = letter.assemble(*letter.parse(PARTS, PROFILE), lang, PROFILE).replace(ENDING[lang], "")
-    assert phrases and letter.unknown_numbers(letter_without_ending, PROFILE) == [] and out["warnings"] == []
-
-
-def test_a_number_of_an_achievement_is_recognised_in_any_spelling():
+def test_every_number_of_an_assembled_letter_is_in_the_achievements():
+    out, _ = _compose({**PARTS, "achievements": ["bot", "search", "team"]})
+    assert letter.unknown_numbers(out["text"], PROFILE) == []
     assert letter.unknown_numbers("12000 устройств, 0.33, трёх человек", PROFILE) == []
 
 
 # --- what the model may not say on its own ----------------------------------------
 
-@pytest.mark.parametrize("field, sentence, problem", [
-    ("who", "Я руковожу командой инженеров.", "руководстве"), ("who", "Я тимлид AI-направления.", "руководстве"),
-    ("value", "I led the whole product.", "руководстве"), ("who", "Я Senior AI-инженер.", "грейде"),
-    ("value", "Занимаюсь fine-tuning моделей.", "нельзя заявлять"),
-    ("tools", "Делаю агентов на Claude и локальных моделях.", "локальные модели"),
-    ("tools", "Использую Claude, MLflow и Airflow.", "инструменты, которых нет в профиле: Airflow, MLflow"),
+@pytest.mark.parametrize("sentence, problem", [
+    ("Я руковожу командой инженеров.", "руководстве"), ("Я тимлид AI-направления.", "руководстве"),
+    ("I led the whole product.", "руководстве"), ("Я Senior AI-инженер.", "грейде"),
+    ("Занимаюсь fine-tuning моделей.", "нельзя заявлять"),
+    ("Работаю с локальными моделями.", "локальные модели"),
+    ("Умею работать с локальным инференсом.", "локальные модели"),
+    ("Первое. Второе. Третье.", "длиннее двух"),
 ])
-def test_claims_the_model_may_not_make(field, sentence, problem):
-    out, _ = _compose({**PARTS, field: sentence})
-    assert any(problem in w for w in out["warnings"])
+def test_claims_the_model_may_not_make(sentence, problem):
+    out, _ = _compose({**PARTS, "who": sentence})
+    assert any(problem in w for w in out["warnings"]), out["warnings"]
 
 
-def test_leadership_inside_a_profile_phrase_is_fine():
-    out, _ = _compose({**PARTS, "achievements": [{"id": "team", "lead_in": ""}, PARTS["achievements"][0]]})
-    assert out["warnings"] == [] and "Руководила разработкой" in out["text"]
+@pytest.mark.parametrize("sentence, names", [
+    ("Пишу на Python и делаю RAG-системы.", ["Python", "RAG"]), ("Строю агентов на LangGraph с Claude.", ["Claude", "LangGraph"]),
+    ("Разворачиваю всё в Docker.", ["Docker"]), ("Пишу на питон.", ["питон"]), ("Работаю с MLflow и Airflow.", ["Airflow", "MLflow"]),
+    ("Делаю всё на Zorblat.", ["Zorblat"]), ("I write Go services and React apps.", ["Go", "React"]),
+    ("Поиск на pgvector и llama.cpp.", ["llama.cpp", "pgvector"]),
+])
+def test_technology_names_in_the_models_sentence_are_caught(sentence, names):
+    assert letter.tech_names_in(sentence, PROFILE) == sorted(names)
+    out, _ = _compose({**PARTS, "who": sentence})
+    assert any("названия технологий" in w for w in out["warnings"])
 
 
-def test_experimenting_with_local_models_is_allowed():
-    out, _ = _compose({**PARTS, "tools": "Делаю ассистентов на Claude и экспериментирую с локальными моделями."})
-    assert out["warnings"] == []
+@pytest.mark.parametrize("sentence", [
+    "Я AI/LLM-инженер и создаю production-сервисы на стыке разработки и прикладного ИИ.",
+    "Веду проекты от архитектуры до запуска, включая работу с командой и клиентами.",
+    "I take features from proof of concept to live product, where we go live fast.",
+    "I build backend and frontend parts of AI products.",
+])
+def test_ordinary_sentences_pass(sentence):
+    assert letter.tech_names_in(sentence, PROFILE) == []
+
+
+def test_the_companys_name_is_not_a_technology():
+    assert letter.tech_names_in("Мне близка задача Claude Corp.", PROFILE, "Claude Corp") == []
+
+
+def test_the_profiles_ready_texts_are_not_checked():
+    out, _ = _compose({**PARTS, "achievements": ["team", "bot"]})
+    assert out["warnings"] == [] and "руководила разработкой" in out["text"] and "Claude" in out["text"]
 
 
 def test_one_achievement_is_not_enough():
-    out, _ = _compose({**PARTS, "achievements": PARTS["achievements"][:1]})
-    assert "выбрано меньше двух достижений" in out["warnings"]
+    assert "выбрано меньше двух достижений" in _compose({**PARTS, "achievements": ["bot"]})[0]["warnings"]
 
 
 def test_the_wrong_language_is_caught():
-    english = {**PARTS, "who": "I am an engineer.", "tools": "I build assistants.", "value": "I ship.",
-               "achievements": [{"id": "bot", "lead_in": ""}, {"id": "search", "lead_in": ""}]}
-    out, _ = _compose(english)
-    assert "язык не совпадает с языком вакансии" in out["warnings"]
+    assert "язык не совпадает с языком вакансии" in _compose({**PARTS, "who": "I am an engineer."})[0]["warnings"]
 
 
 # --- the page behind the link -----------------------------------------------------
@@ -242,7 +280,7 @@ def test_without_achievements_the_old_draft_is_written_from_the_page_too(conn, f
 def test_the_switch_and_the_startup_check():
     assert Deps().letter_style is False and bot.build_deps(Config(anthropic_api_key=None)).letter_style is True
     plain = Deps(profile=parse_profile({"salary_floor_rub": 1, "years_experience": {"ai": 1}}), letter_style=True)
-    assert obs.missing_profile_keys(plain) == {"letter": ["achievements", "letter.ending"]}
+    assert obs.missing_profile_keys(plain) == {"letter": ["achievements", "letter.ending", "letter.about_work"]}
     assert obs.missing_profile_keys(Deps(profile=PROFILE, letter_style=True)) == {}
 
 
@@ -258,17 +296,23 @@ def test_an_ending_in_one_language_only_does_not_count():
 
 
 def test_a_phrase_marked_not_for_letters_never_gets_in():
-    data = {"hands_on": ["LLM assistants: Claude"], "letter": {"ending": ENDING}, "achievements": [
+    data = {"hands_on": ["LLM assistants: Claude"], "achievements": [
         {"id": "a", "ru": "Сделала раз.", "en": "I did one."}, {"id": "b", "ru": "Сделала два.", "en": "I did two."},
-        {"id": "hidden", "ru": "Ускорила на 77%.", "en": "I sped it up by 77%.", "in_letters": False}]}
+        {"id": "hidden", "ru": "Ускорила на 77%.", "en": "I sped it up by 77%.", "in_letters": False}],
+        "letter": {"ending": ENDING, "about_work": [{"id": "w", "ru": "Делаю.", "en": "I build."}]}}
     p = parse_profile(data)
     assert [x.id for x in p.achievements] == ["a", "b", "hidden"] and [x.id for x in letter.usable(p)] == ["a", "b"]
     assert "77" not in letter.system_prompt(p) and "hidden" not in json.dumps(letter.tool(p))
-    parts, chosen = letter.parse({"achievements": [{"id": "hidden", "lead_in": ""}, {"id": "a", "lead_in": ""}]}, p)
+    _, chosen, _ = letter.parse({"achievements": ["hidden", "a"]}, p)
     assert [x.id for x in chosen] == ["a"] and letter.unknown_numbers("77%", p) == ["77"]
     assert letter.enabled(p)
     data["achievements"][1]["in_letters"] = "yes please"          # not a clear yes: kept out
     assert not letter.enabled(parse_profile(data))
+
+
+def test_without_a_work_paragraph_the_new_letter_is_off():
+    p = parse_profile({"achievements": [{"id": i, "ru": "р", "en": "e"} for i in "ab"], "letter": {"ending": ENDING}})
+    assert p.letter_work == [] and not letter.enabled(p)
 
 
 def test_word_count_ignores_the_link():

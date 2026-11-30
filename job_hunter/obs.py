@@ -249,6 +249,7 @@ PROFILE_REQUIREMENTS = (
     ("letter", lambda deps: bool(getattr(deps, "letter_style", False)), (
         ("achievements", lambda p: bool(getattr(p, "achievements", None))),
         ("letter.ending", lambda p: bool(getattr(p, "letter_ending", None))),
+        ("letter.about_work", lambda p: bool(getattr(p, "letter_work", None))),
     )),
     ("verdict", lambda deps: True, (        # the apply verdict has no switch
         ("salary_floor_rub", lambda p: bool(getattr(p, "salary_floor_rub", None))),
