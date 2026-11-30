@@ -23,7 +23,7 @@ import psycopg
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import agents, geo, scoring, store, vacancy_fetch, vacancy_url
+from . import agents, geo, letter, scoring, store, vacancy_fetch, vacancy_url
 from . import verdict as verdict_mod
 from .extract import extract as heuristic_extract
 from .clock import now_utc
@@ -200,6 +200,7 @@ class Deps:
     # One cheap call for the «Что подчеркнуть» line of a card whose apply verdict is «yes», when it is
     # surfaced. Off in a bare Deps(); build_deps turns it on. The verdict itself never calls a model.
     verdict_highlight: bool = False
+    letter_style: bool = False          # the results-first cover letter (letter.py), when the profile has it
 
 
 # Journal reason of a topic-gated vacancy that was not scored (outside the sample). The prefix
@@ -1020,11 +1021,21 @@ def _do_draft(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
     except Exception:
         pass
 
-    draft_text = agents.draft(
-        deps.llm_client, extracted, item.raw_text or "", research_data,
-        model=deps.draft_model or deps.cheap_model, profile=deps.profile,
-    )
+    model = deps.draft_model or deps.cheap_model
+    # the page behind a link-only post is part of the vacancy: it carries the tasks and decides the language
+    posting = letter.posting_text(item.raw_text, item.fetched_text)
+    warnings = []
+    if deps.letter_style and letter.enabled(deps.profile) and hasattr(deps.llm_client, "complete_tool"):
+        out = letter.compose(deps.llm_client, extracted, item.raw_text or "", item.fetched_text, research_data,
+                             model, deps.profile)
+        draft_text, warnings = out["text"], out["warnings"]
+        if warnings:
+            print(f"[letter] id={item.id} kept with warnings after {out['attempts']} attempts: {warnings}", flush=True)
+    else:
+        draft_text = agents.draft(deps.llm_client, extracted, posting, research_data,
+                                  model=model, profile=deps.profile)
     merged = agents.merge_aux(item.extracted_json, "draft", draft_text)
+    merged = agents.merge_aux(merged, "draft_warning", warnings)
     store.update_state(
         conn, item.id, DRAFTED,
         from_state=item.state, kind=KIND_AGENT, actor=ACTOR_AGENT,

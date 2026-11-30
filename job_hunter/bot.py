@@ -553,6 +553,17 @@ def _render_worth(result) -> str:
     return "\n".join(lines)
 
 
+def render_draft_warning(item: store.WorkItem) -> str:
+    """What to check in a draft that broke a rule twice; empty for a clean one. PURE."""
+    try:
+        problems = json.loads(item.extracted_json or "{}").get("draft_warning")
+    except Exception:
+        problems = None
+    if not problems:
+        return ""
+    return f"⚠️ #{item.id}: проверь черновик перед отправкой:\n" + "\n".join(f"• {p}" for p in problems)
+
+
 def render_draft(item: store.WorkItem) -> str:
     """Render a drafted item (with the generated message) for review. PURE."""
     try:
@@ -1083,6 +1094,9 @@ class JobHunterBot:
         item = store.get_item(self.conn, item_id)
         if item is None or item.state != DRAFTED:
             return
+        warning = render_draft_warning(item)
+        if warning:         # a message of its own: the draft below is copied and sent as it is
+            await self._bot.send_message(self.cfg.notify_chat_id, warning)
         text = render_draft(item)
         contact = self._contact_of(item)
         kb = _build_keyboard(draft_keyboard_spec(item_id, contact))
@@ -1431,6 +1445,7 @@ def build_deps(cfg: Config) -> Deps:
         topic_gate_enforce=cfg.topic_gate_enforce,
         topic_score_sample_share=cfg.topic_score_sample_share,
         verdict_highlight=True,
+        letter_style=True,
     )
 
 

@@ -62,6 +62,15 @@ class DraftIntro:
 
 
 @dataclass(frozen=True)
+class Achievement:
+    """A ready-made phrase of the cover letter, one per language. Code inserts it verbatim."""
+
+    id: str
+    ru: str
+    en: str
+
+
+@dataclass(frozen=True)
 class Profile:
     """Loaded candidate profile. Pure data; injected into prompts + wiring."""
 
@@ -82,6 +91,9 @@ class Profile:
     years_experience: Dict[str, float] = field(default_factory=dict)   # {"it": n, "ai": n}
     draft_signature: DraftSignature = field(default_factory=DraftSignature)
     draft_intro: DraftIntro = field(default_factory=DraftIntro)
+    # the results-first letter (letter.py): its only source of achievements and numbers, and its ending
+    achievements: List[Achievement] = field(default_factory=list)
+    letter_ending: Dict[str, str] = field(default_factory=dict)      # {"ru": ..., "en": ...}
     # Candidate eligibility constraints (private; see job_hunter/geo.py). Empty by default.
     eligibility: Any = None
     # Candidate-specific scoring wording (private; see config/profile.example.yaml). Empty = the
@@ -165,6 +177,28 @@ def _parse_eligibility(raw: Any):
     return parse_eligibility(raw)
 
 
+def _parse_achievements(raw: Any) -> List[Achievement]:
+    """Entries with an id and both phrases; anything else is dropped. PURE."""
+    out, seen = [], set()
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, Mapping):
+            continue
+        aid, ru, en = (_as_str(entry.get(k)) for k in ("id", "ru", "en"))
+        if aid and ru and en and aid not in seen:
+            seen.add(aid)
+            out.append(Achievement(id=aid, ru=" ".join(ru.split()), en=" ".join(en.split())))
+    return out
+
+
+def _parse_letter_ending(raw: Any) -> Dict[str, str]:
+    """{"ru", "en"} of ``letter.ending``; empty unless both are there. PURE."""
+    ending = raw.get("ending") if isinstance(raw, Mapping) else None
+    if not isinstance(ending, Mapping):
+        return {}
+    out = {k: str(ending.get(k) or "").strip() for k in ("ru", "en")}
+    return out if all(out.values()) else {}
+
+
 def parse_profile(data: Mapping[str, Any], source_path: Optional[str] = None) -> Profile:
     """Turn an already-loaded mapping into a :class:`Profile`. PURE.
 
@@ -210,6 +244,8 @@ def parse_profile(data: Mapping[str, Any], source_path: Optional[str] = None) ->
         years_experience=_as_years(data.get("years_experience")),
         draft_signature=sig,
         draft_intro=intro,
+        achievements=_parse_achievements(data.get("achievements")),
+        letter_ending=_parse_letter_ending(data.get("letter")),
         eligibility=_parse_eligibility(data.get("eligibility")),
         score_location_rubric=_as_raw(data.get("score_location_rubric")),
         score_low_fit_extra=_as_list(data.get("score_low_fit_extra")),

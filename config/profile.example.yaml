@@ -114,6 +114,24 @@ draft_intro:
   ru: "Я инженер, работаю с ИИ."
   en: "I'm an engineer working with AI."
 
+# The results-first cover letter. Both keys together switch it on; without them the older draft is written.
+# achievements: ready-made phrases, the letter's ONLY source of achievements and numbers. The model picks two or
+# three for a vacancy and writes a lead-in; code inserts the phrase verbatim. Write them in the first person
+# without the pronoun in Russian, with «I» in English. Fictional below.
+achievements:
+  - id: support_bot
+    ru: "Сделала помощника поддержки для 200 сотрудников: он закрывает 40% обращений сам."
+    en: "I built a support assistant for 200 employees: it closes 40% of requests on its own."
+  - id: search
+    ru: "Перевела поиск по документам на гибридный: доля найденного выросла с 60% до 90%."
+    en: "I moved document search to hybrid retrieval: the share found rose from 60% to 90%."
+
+# The ending is appended by code exactly as written here; the model never writes it.
+letter:
+  ending:
+    ru: "Буду рад обсудить задачи проекта.\nПортфолио: https://example.test/apply"
+    en: "I'd be glad to discuss the project.\nPortfolio: https://example.test/apply"
+
 # --- Candidate-specific scoring wording (all OPTIONAL; generic defaults live in job_hunter/llm.py) ---
 # Keep your real wording in config/profile.local.yaml (gitignored). The public code carries none of it.
 #

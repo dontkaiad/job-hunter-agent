@@ -190,6 +190,12 @@ export default function DetailPanel({ itemId, onClose, onUpdated }) {
           {/* Бенефиты — после действий, свёрнуто */}
           <ListBlock label="Бенефиты" items={detail.benefits} collapsible />
 
+          {detail.draft_warning?.length > 0 && (
+            <div className="detail-field">
+              <span className="detail-label">Проверь черновик</span>
+              <span>{detail.draft_warning.join("; ")}</span>
+            </div>
+          )}
           <TextBlock label="Отклик (draft)" value={detail.draft} copyable />
 
           <Research research={detail.research} />

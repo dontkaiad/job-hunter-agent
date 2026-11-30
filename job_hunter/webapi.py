@@ -155,6 +155,7 @@ class ItemDetail(BaseModel):
     # Reserved extracted_json keys (tolerated missing on old rows).
     reasoning: Optional[str] = None  # «Обоснование»
     draft: Optional[str] = None
+    draft_warning: List[str] = []           # what to check before sending (kept out of the copied text)
     research: Optional[object] = None  # dict | str | None
     raw_text: Optional[str] = None
     source: Source
@@ -547,6 +548,7 @@ def _build_item_detail(
         reasoning = verdict_mod.compose_reasoning(
             v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY))
     draft = data.get("draft")
+    draft_warning = data.get("draft_warning")
     research = data.get("research")
 
     history = [
@@ -587,6 +589,7 @@ def _build_item_detail(
         benefits=ex.benefits,
         reasoning=reasoning if isinstance(reasoning, str) else None,
         draft=draft if isinstance(draft, str) else None,
+        draft_warning=draft_warning if isinstance(draft_warning, list) else [],
         research=research,
         raw_text=item.raw_text,
         source=Source(channel=item.source_channel, link=item.source_link),
