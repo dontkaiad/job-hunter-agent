@@ -21,13 +21,16 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 REQUIRED, OPTIONAL, UNKNOWN = "required", "optional", "unknown"
 STATED, PARTIAL, NOT_STATED, UNCHECKED = "stated", "partial", "not_stated", "unchecked"
-_PLUS, _OTHER = "plus", "other"          # heading kinds, besides REQUIRED
+_PLUS, _OTHER, _DUTIES = "plus", "other", "duties"          # heading kinds, besides REQUIRED
 
 MIN_QUOTE_CHARS = 8          # shorter than this matches too many places
 MAX_QUOTE_SHOWN = 160
-MAX_BLOCK_CHARS = 1800       # the card (block + the model's opinion) goes into one Telegram message
-MAX_CARD_CHARS = 3000
-MIN_OPINION_CHARS = 400
+MAX_BLOCK_CHARS = 1800       # beyond this ❔ lines, then ➖ lines, go under «…и ещё N»; ⚠️ lines always stay
+HARD_BLOCK_CHARS = 2400      # ⚠️ lines alone above this: their quotes are shortened
+_QUOTE_STEPS = (MAX_QUOTE_SHOWN, 100, 70, 45)
+MAX_CARD_CHARS = 2600        # block + the model's opinion in a Telegram card
+MIN_OPINION_CHARS = 200
+MAX_PROFILE_LINE_SHOWN = 80
 
 # --- headings ----------------------------------------------------------------
 
@@ -40,16 +43,20 @@ _HEADINGS: Dict[str, Tuple[str, ...]] = {
         "must-haves", "must-have", "must have", "what we look for", "about you",
     ),
     _PLUS: ("будет плюсом", "будет преимуществом", "nice-to-have", "nice to have", "desired", "preferred"),
+    # tasks, duties, conditions, the company: a quote from here is not a requirement and is left out
+    _DUTIES: (
+        "чем предстоит заниматься", "что предстоит делать", "чем вы будете заниматься", "что предстоит",
+        "ваши задачи", "какие задачи вас ждут", "вам предстоит", "задачи", "обязанности", "условия работы",
+        "условия", "что мы предлагаем", "что предлагаем", "мы предлагаем", "о компании", "о роли", "о проекте",
+        "responsibilities", "what you will build", "what you'll build", "what you'll do", "what you will do",
+        "in this role you will", "what we offer", "benefits", "compensation", "about us", "the role", "why join",
+    ),
     # these only END the section before them; their items get «the posting does not say»
     _OTHER: (
-        "чем предстоит заниматься", "что предстоит делать", "чем вы будете заниматься", "что предстоит",
-        "что важно", "ваши задачи", "какие задачи вас ждут", "вам предстоит", "задачи", "обязанности", "условия работы", "условия", "что мы предлагаем",
-        "что предлагаем", "мы предлагаем", "стек", "дополнительные контакты", "контакт для отклика",
-        "контакты", "о компании", "о роли", "о проекте", "формат работы", "формат", "зарплата", "локация",
-        "location", "language", "compensation", "responsibilities", "what you will build",
-        "what you'll build", "what you'll do", "what you will do", "what we offer", "benefits", "travel", "interview process", "the bar",
-        "this role is not for", "in this role you will", "you might thrive in this role if you",
-        "qualifications", "about us", "the role", "why join", "how we work", "how you work", "how to apply", "to apply",
+        "что важно", "стек", "дополнительные контакты", "контакт для отклика", "контакты", "формат работы",
+        "формат", "зарплата", "локация", "location", "language", "travel", "interview process", "the bar",
+        "this role is not for", "you might thrive in this role if you", "qualifications", "how we work",
+        "how you work", "how to apply", "to apply",
     ),
 }
 
@@ -226,7 +233,8 @@ def classify(quote: str, texts: Sequence[Optional[str]]) -> Dict[str, Any]:
         return {"found": False, "short": short, "severity": UNKNOWN, "source": None, "heading": None,
                 "quote": quote.strip()}
     _, _, start, end, text, headings, section = min(places, key=lambda p: p[:3])
-    found = {"found": True, "quote": " ".join(text[start:end].split()), "heading": section["name"] if section else None}
+    found = {"found": True, "quote": " ".join(text[start:end].split()), "heading": section["name"] if section else None,
+             "section_kind": section["kind"] if section else None}
     marker = _item_marker(text, start, end, headings)
     if marker:
         return {**found, "severity": marker, "source": "item"}
@@ -310,6 +318,8 @@ _WORDS = {
         "short": "❔ Цитата слишком короткая, раздел не определяю: «{quote}»",
         NOT_STATED: " — в профиле не указано.", PARTIAL: " — в профиле указано частично.", UNCHECKED: ".", STATED: ".",
         "count": "✅ Указано в профиле: {n} из {m}.",
+        "covered": "Что чем подтверждено (требование → строка профиля):",
+        "covered_more": "…и ещё {n} (все в дашборде).",
         "more": "…и ещё пунктов требований: {n}.",
         "opinion": "— Мнение модели (требования может смягчать) —",
     },
@@ -325,6 +335,8 @@ _WORDS = {
         NOT_STATED: " — not stated in the profile.", PARTIAL: " — partly stated in the profile.", UNCHECKED: ".",
         STATED: ".",
         "count": "✅ Stated in the profile: {n} of {m}.",
+        "covered": "What backs each (requirement → profile line):",
+        "covered_more": "…and {n} more (all in the dashboard).",
         "more": "…and {n} more requirement lines.",
         "opinion": "— The model's opinion (may soften requirements) —",
     },
@@ -353,14 +365,23 @@ def clip(text: str, limit: int) -> str:
     return "…"                               # one unbroken word longer than the limit: nothing whole to show
 
 
+def _has_requirements_section(texts: Sequence[Optional[str]]) -> bool:
+    return any(h["kind"] in (REQUIRED, _PLUS) for t in texts if t for h in find_headings(t))
+
+
 def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
           in_development: Sequence[str] = ()) -> Dict[str, Any]:
-    """{block, items} from the model's list. ``block`` is None when there is nothing to show.
+    """{block, items, skipped} from the model's list. ``block`` is None when there is nothing to show.
 
-    Shown: every requirement the profile does not fully state, the mandatory ones first, then a count of
-    the stated ones. A line never disappears silently: what does not fit is counted in «…и ещё N»."""
+    A quote from the tasks / duties / conditions / company sections is not a requirement and goes to
+    ``skipped`` (unless the item itself says how mandatory it is, or no requirements or plus section was
+    recognised at all: then an unknown heading may hide the requirements and nothing is thrown away).
+    Shown: every requirement the profile does not fully state, then a count of the stated ones (listed by
+    ``covered_pairs``). A line never disappears silently and a ⚠️ line never disappears at all."""
     items: List[Dict[str, Any]] = []
+    skipped: List[Dict[str, Any]] = []
     seen = set()
+    knows_requirements = _has_requirements_section(texts)
     for r in answer if isinstance(answer, list) else []:
         if not isinstance(r, dict) or not str(r.get("quote") or "").strip():
             continue
@@ -369,50 +390,87 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
         if key in seen:
             continue
         seen.add(key)
+        if knows_requirements and item.get("section_kind") == _DUTIES and item["source"] != "item":
+            skipped.append(item)
+            continue
         evidence = str(r.get("evidence") or "").strip()
         item.update(model_coverage=str(r.get("coverage") or ""), evidence=evidence,
                     evidence_found=in_profile(evidence, list(hands_on) + list(in_development)),
                     coverage=check_coverage(r.get("coverage"), item["quote"], evidence, hands_on, in_development))
+        if item["coverage"] == STATED:
+            item["profile_line"] = next(line for line in hands_on if in_profile(evidence, [line]))
         items.append(item)
     if not items:
-        return {"block": None, "items": []}
+        return {"block": None, "items": [], "skipped": skipped}
 
     words = _WORDS[posting_lang("\n".join(t for t in texts if t))]
-    severity = {REQUIRED: 0, OPTIONAL: 1, UNKNOWN: 2}
-    coverage = {NOT_STATED: 0, PARTIAL: 1, UNCHECKED: 2, STATED: 3}
-    open_items = sorted((i for i in items if i["coverage"] != STATED),
-                        key=lambda i: (not i["found"], severity[i["severity"]], coverage[i["coverage"]]))
+    coverage = {NOT_STATED: 0, PARTIAL: 1, UNCHECKED: 2}
+    open_items = sorted((i for i in items if i["coverage"] != STATED), key=lambda i: coverage[i["coverage"]])
+    required = [i for i in open_items if i["found"] and i["severity"] == REQUIRED]
+    optional = [i for i in open_items if i["found"] and i["severity"] == OPTIONAL]
+    unsure = sorted((i for i in open_items if not (i["found"] and i["severity"] in (REQUIRED, OPTIONAL))),
+                    key=lambda i: not i["found"])
 
-    def line(item: Dict[str, Any]) -> str:
+    def line(item: Dict[str, Any], limit: int) -> str:
         if item["found"]:
             template = words[(item["severity"], item["source"])]
         else:
             template = words["short" if item.get("short") else "missing"]
-        quote = clip(item["quote"].strip(" .;:"), MAX_QUOTE_SHOWN)
+        quote = clip(item["quote"].strip(" .;:"), limit)
         return template.format(heading=(item["heading"] or "").strip(" :_"), quote=quote) + words[item["coverage"]]
 
-    def render(shown: int) -> str:
-        lines = [words["title"]] + [line(i) for i in open_items[:shown]]
-        if len(open_items) > shown:
-            lines.append(words["more"].format(n=len(open_items) - shown))
+    def render(n_optional: int, n_unsure: int, limit: int) -> str:
+        lines = [words["title"]] + [line(i, limit) for i in required + optional[:n_optional] + unsure[:n_unsure]]
+        hidden = len(optional) - n_optional + len(unsure) - n_unsure
+        if hidden:
+            lines.append(words["more"].format(n=hidden))
         lines.append(words["count"].format(n=sum(i["coverage"] == STATED for i in items), m=len(items)))
         return "\n".join(lines)
 
-    shown = len(open_items)
-    block = render(shown)
-    while len(block) > MAX_BLOCK_CHARS and shown:
-        shown -= 1
-        block = render(shown)
-    return {"block": block, "items": items}
+    n_optional, n_unsure = len(optional), len(unsure)
+    block = render(n_optional, n_unsure, MAX_QUOTE_SHOWN)
+    while len(block) > MAX_BLOCK_CHARS and (n_optional or n_unsure):
+        if n_unsure:
+            n_unsure -= 1
+        else:
+            n_optional -= 1
+        block = render(n_optional, n_unsure, MAX_QUOTE_SHOWN)
+    for limit in _QUOTE_STEPS[1:]:
+        if len(block) <= HARD_BLOCK_CHARS:
+            break
+        block = render(n_optional, n_unsure, limit)
+    return {"block": block, "items": items, "skipped": skipped}
 
 
-def with_opinion(block: Optional[str], opinion: Optional[str]) -> Optional[str]:
-    """The code's block first, the model's own text below it under its own heading. Only the opinion is
-    cut when both do not fit one message. Without a block the opinion is returned as it is."""
+def covered_pairs(items: Any) -> List[Dict[str, str]]:
+    """[{quote, profile_line}] of the stated requirements, so that what backs each can be read. PURE."""
+    return [{"quote": i["quote"].strip(" .;:"), "profile_line": i["profile_line"]}
+            for i in items if isinstance(i, dict) and i.get("coverage") == STATED and i.get("profile_line")] \
+        if isinstance(items, list) else []
+
+
+def covered_lines(items: Any, lang: str, budget: int) -> List[str]:
+    """The covered list for a card with ``budget`` characters left: a title and «quote → profile line»
+    rows, the rest counted. Empty when nothing is covered or not even the title and one row fit."""
+    pairs, words = covered_pairs(items), _WORDS.get(lang, _WORDS["ru"])
+    rows = [f"• «{clip(p['quote'], MAX_PROFILE_LINE_SHOWN)}» → {clip(p['profile_line'], MAX_PROFILE_LINE_SHOWN)}" for p in pairs]
+    for shown in range(len(rows), 0, -1):
+        out = [words["covered"]] + rows[:shown]
+        if shown < len(rows):
+            out.append(words["covered_more"].format(n=len(rows) - shown))
+        if len("\n".join(out)) <= budget:
+            return out
+    return []
+
+
+def with_opinion(block: Optional[str], opinion: Optional[str], limit: Optional[int] = None) -> Optional[str]:
+    """The code's block first, the model's own text below it under its own heading. With ``limit`` (a
+    Telegram card) only the opinion is cut when both do not fit; without a block it is returned as it is."""
     if not block:
         return opinion
     if not opinion:
         return block
     words = _WORDS["en" if block.startswith(_WORDS["en"]["title"]) else "ru"]
-    limit = max(MIN_OPINION_CHARS, MAX_CARD_CHARS - len(block))
-    return f"{block}\n\n{words['opinion']}\n{clip(opinion, limit)}"
+    if limit is not None:
+        opinion = clip(opinion, max(MIN_OPINION_CHARS, limit - len(block)))
+    return f"{block}\n\n{words['opinion']}\n{opinion}"

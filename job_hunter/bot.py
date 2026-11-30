@@ -238,6 +238,29 @@ def _salary_text(ex, salary_rub: Optional[float], lang: dict) -> str:
     return f"{orig} ({rub})" if rub else orig
 
 
+_TELEGRAM_LIMIT = 4096
+_TELEGRAM_CARD_BUDGET = 3900      # leaves room for the final-state line added on a button press
+
+
+def _visible_len(text: str) -> int:
+    """Length as Telegram counts it: without the markup, in UTF-16 units. PURE."""
+    plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+    return len(plain.encode("utf-16-le")) // 2
+
+
+def _fit_message(body: str, tail: str) -> str:
+    """A card is never lost over its length: lines of the body are dropped from its end, and said so, only
+    if it would not fit one message at all. PURE."""
+    text = "\n".join(p for p in (body, tail) if p)
+    if _visible_len(text) <= _TELEGRAM_LIMIT:
+        return text
+    lines = re.sub(r"</?blockquote[^>]*>", "", body).split("\n")
+    note = "…остальное в дашборде."
+    while len(lines) > 1 and _visible_len("\n".join(lines + [note, tail])) > _TELEGRAM_CARD_BUDGET:
+        lines.pop()
+    return "\n".join(p for p in lines + [note, tail] if p)
+
+
 def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None,
                     reasoning_override: Optional[str] = None) -> str:
     """Render a surfaced job card. PURE.
@@ -298,7 +321,7 @@ def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None,
     # Reserved top-level key, fallback to the first deterministic reason. ``reasoning_override``:
     # the same text with the apply verdict composed around it (JobHunterBot._verdict_reasoning).
     reasoning = reasoning_override or requirements.with_opinion(data.get(pipeline.REQUIREMENTS_KEY),
-                                                                data.get("Обоснование"))
+                                                                data.get("Обоснование"), requirements.MAX_CARD_CHARS)
     if not reasoning and ex.reasons:
         reasoning = ex.reasons[0]
     if reasoning:
@@ -311,11 +334,15 @@ def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None,
         lines.append(_esc(reasoning))
 
     # --- Zone 4: link (preview disabled on the send) ---------------------
-    if ex.source_link:
-        lines.append("")
-        lines.append(f'{_b(lang["open"])}: {_esc(ex.source_link)}')
+    tail = ["", f'{_b(lang["open"])}: {_esc(ex.source_link)}'] if ex.source_link else []
 
-    return "\n".join(lines)
+    # The covered requirements, folded, with whatever room the message has left.
+    covered = requirements.covered_lines(data.get(pipeline.REQUIREMENT_ITEMS_KEY), "ru" if lang is _LABELS["ru"] else "en",
+                                         _TELEGRAM_CARD_BUDGET - _visible_len("\n".join(lines + tail)))
+    if covered:
+        lines.append("<blockquote expandable>" + _esc("\n".join(covered)) + "</blockquote>")
+
+    return _fit_message("\n".join(lines), "\n".join(tail))
 
 
 # Empty-band reply for /borderline (exact one-line string, Russian).
@@ -1050,7 +1077,8 @@ class JobHunterBot:
             )
             stored = data.get(pipeline.REASONING_KEY)
             return verdict_mod.compose_reasoning(result, stored if isinstance(stored, str) else None,
-                                             data.get(pipeline.HIGHLIGHT_KEY), data.get(pipeline.REQUIREMENTS_KEY))
+                                             data.get(pipeline.HIGHLIGHT_KEY), data.get(pipeline.REQUIREMENTS_KEY),
+                                             requirements.MAX_CARD_CHARS)
         except Exception as exc:  # noqa: BLE001
             print(f"[verdict] id={item.id} card sent without a verdict: {type(exc).__name__}", flush=True)
             return None

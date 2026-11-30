@@ -873,7 +873,7 @@ def _with_requirements(item: WorkItem, deps: Deps, blob: str) -> Optional[str]:
         if not out["block"]:
             return None
         claimed = [i for i in out["items"] if i["model_coverage"] in ("yes", "partial")]
-        print(f"[requirements] id={item.id} items={len(out['items'])} "
+        print(f"[requirements] id={item.id} items={len(out['items'])} skipped_not_requirements={len(out['skipped'])} "
               f"quotes_not_found={sum(not i['found'] for i in out['items'])} "
               f"evidence_not_in_profile={sum(not i['evidence_found'] for i in claimed)}", flush=True)
         blob = agents.merge_aux(blob, REQUIREMENT_ITEMS_KEY, out["items"])

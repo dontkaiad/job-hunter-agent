@@ -63,12 +63,12 @@ def evaluate(item_id: int, extracted: ExtractResult, extract_mode: Optional[str]
 
 
 def compose_reasoning(v: Verdict, llm_reasoning: Optional[str], highlight: Optional[str],
-                      requirement_block: Optional[str] = None) -> str:
+                      requirement_block: Optional[str] = None, card_limit: Optional[int] = None) -> str:
     """«Обоснование» as shown: the code's verdict line, the code's requirement block when there is one,
     the model's text as stored (under its own «opinion» heading below the block), for a «yes» the
     thing to emphasise, then the flag texts. PURE; the stored text is not changed."""
     lines = [v.headline]
-    body = requirements.with_opinion(requirement_block, llm_reasoning)
+    body = requirements.with_opinion(requirement_block, llm_reasoning, card_limit)
     if body:
         lines.append(body)
     if highlight and v.verdict == scoring.VERDICT_YES:
