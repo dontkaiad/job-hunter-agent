@@ -148,6 +148,7 @@ def test_a_quote_cut_inside_a_word_does_not_match():
     "The posting names no years, so this is a soft expectation.", "No hard blockers, only mild headwinds.",
     "Middle-grade autonomy expected; no formal degree or seniority proof required; remote.",
     "Фит хороший, явных блокеров нет, без жёстких блокеров.", "No formal years are required.",
+    "Это может быть интерпретировано как hard.", "Soft skills matter in this role.", "Раздел Hard-секция.",
 ])
 def test_severity_talk_is_caught(sentence):
     assert R.severity_talk(sentence)
@@ -157,7 +158,7 @@ def test_severity_talk_is_caught(sentence):
     "Роль про AI-агентов и RAG, это есть в опыте.", "Роль названа Senior, а целевой грейд Middle.",
     "Стек совпадает: Python, FastAPI и PostgreSQL.", "Агенты освоены в production.",
     "The stack overlaps strongly with the profile.", "The title says Senior while the duties read as hands-on.",
-    "Работа требует переезда на Кипр.", "The posting requires 5 years of experience.", "Soft skills matter in this role.",
+    "Работа требует переезда на Кипр.", "The posting requires 5 years of experience.", "No hard-coded rules, plain software.",
     "No explicit presales or requirements-gathering experience is in the profile.",
     "She has no experience with the required stack.", "The team builds guardrails and evals.",
 ])
@@ -173,7 +174,7 @@ def test_ordinary_sentences_are_kept(sentence):
 ])
 def test_talk_about_the_system_is_dropped(sentence):
     assert R.internal_talk(sentence)
-    out = R.compose(60, "Фит", [sentence], [], [], ["Требования:\n- Python"])
+    out = R.compose(60, sentence, "", [], ["Требования:\n- Python"])
     assert sentence not in out["reasoning"] and out["dropped"][0]["kind"] == "internal"
 
 
@@ -190,7 +191,7 @@ def test_a_quote_too_short_to_place_is_not_called_missing():
     short = R.classify("Senior", [text])
     assert (short["found"], short["short"]) == (False, True)
     assert R.classify("Junior", [text])["short"] is False
-    out = R.compose(62, "Фит", [], [{"quote": "Senior", "coverage": "none", "note": ""}], [], [text])
+    out = R.compose(62, "", "", [{"quote": "Senior", "coverage": "none", "note": ""}], [text])
     assert "❔ Цитата слишком короткая, раздел не определяю: «Senior»." in out["reasoning"]
     assert "не нашёл" not in out["reasoning"]
 
@@ -218,14 +219,16 @@ def test_code_tells_the_model_the_language(text, language):
     llm.llm_score(Spy(ANSWER), ExtractResult(title="t", source_channel="@c"), text)
     system, user = seen[0]
     assert language in user and "LANGUAGE (MANDATORY)" in user
-    assert "NEVER mention how this system works" in system
+    assert "NEVER mention how this system works" in system and "There is no field for a verdict or for risks" in system
+    assert set(llm.SCORE_TOOL["input_schema"]["properties"]) == {
+        "relevance_score", "insufficient_content", "fit_stack", "fit_duties", "gaps", "missing"}
 
 
 # --- the composed text ------------------------------------------------------
 
 PARTS = {
-    "summary": "Хороший фит по роли — 72/100",
-    "fits": ["✅ Роль про агентов и LLM, это есть в опыте.", "Роль не требует трудового стажа."],
+    "fit_stack": "✅ Стек про агентов и LLM, это есть в опыте.",
+    "fit_duties": "Роль не требует трудового стажа.",
     "gaps": [
         {"quote": "Опыт работы с LangGraph и LangChain", "coverage": "partial", "note": "LangGraph есть, LangChain нет."},
         {"quote": "Практический опыт работы с Docker и Kubernetes", "coverage": "partial",
@@ -233,7 +236,6 @@ PARTS = {
         {"quote": "Опыт с Kubernetes в проде", "coverage": "none", "note": "Такого в профиле нет."},
         {"quote": "Разработка AI-агентов и интеграция LLM API", "coverage": "partial", "note": ""},
     ],
-    "risks": ["Роль названа Senior, а целевой грейд Middle.", "Пробел не критичен."],
 }
 
 
@@ -241,40 +243,61 @@ def test_the_text_is_written_by_code():
     out = R.compose(72, texts=[BOARD], lang="ru", **PARTS)
     assert out["reasoning"].split("\n") == [
         "Хороший фит по роли — 72/100",
-        "✅ Роль про агентов и LLM, это есть в опыте.",
+        "✅ Стек про агентов и LLM, это есть в опыте.",
         "⚠️ Требуют (раздел «Наши пожелания к кандидатам»): «Практический опыт работы с Docker и Kubernetes».",
-        "⚠️ Роль названа Senior, а целевой грейд Middle.",
         "➖ Не обязательное (раздел «Будет плюсом»): «Опыт работы с LangGraph и LangChain». LangGraph есть, LangChain нет.",
         "❔ Насколько обязательно, в тексте не сказано: «Разработка AI-агентов и интеграция LLM API».",
         "❔ В тексте не нашёл такой цитаты: «Опыт с Kubernetes в проде». Такого в профиле нет.",
     ]
-    assert [(d["field"], d["matched"]) for d in out["dropped"]] == [
-        ("fits", "не требует"), ("risks", "не критич"), ("note", "можно осво")]
+    assert [(d["field"], d["matched"]) for d in out["dropped"]] == [("fit_duties", "не требует"), ("note", "можно осво")]
     assert [g["severity"] for g in out["gaps"]] == ["optional", "required", "unknown", "unknown"]
 
 
+@pytest.mark.parametrize("score, words", [(100, "Сильный"), (75, "Сильный"), (74, "Хороший"), (60, "Хороший"),
+                                          (59, "Умеренный"), (50, "Умеренный"), (49, "Слабый"), (0, "Слабый")])
+def test_the_verdict_line_comes_from_the_score(score, words):
+    assert R.verdict_line(score) == f"{words} фит по роли — {score}/100"
+
+
 def test_english_and_no_internal_labels():
-    out = R.compose(80, "Strong fit (HARD)", ["Agents are the core."],
-                    [{"quote": "Experience with event-streaming systems", "coverage": "none", "note": "SOFT gap."}], [],
+    out = R.compose(80, "Agents are the core of the stack.", "A soft spot: hard to say.",
+                    [{"quote": "Experience with event-streaming systems", "coverage": "none", "note": "SOFT gap."}],
                     [FLAT_EN], lang="en")
     assert out["reasoning"].split("\n") == [
-        "Role fit — 80/100", "✅ Agents are the core.",
+        "Strong role fit — 80/100", "✅ Agents are the core of the stack.",
         "➖ Not mandatory (section “Desired”): “Experience with event-streaming systems”."]
-    assert "HARD" not in out["reasoning"] and "SOFT" not in out["reasoning"]
+    assert len(out["dropped"]) == 2
 
 
-def test_a_long_answer_is_capped():
-    gaps = [{"quote": f"Опыт работы с системой номер {i} " + "и очень длинным хвостом " * 12, "coverage": "none",
-             "note": "Нет." * 60} for i in range(14)]
-    text = "Требования:\n" + "\n".join("- " + g["quote"] for g in gaps)
-    out = R.compose(60, "Фит", ["Да."], gaps, [], [text])
-    assert len(out["reasoning"]) <= R.MAX_REASONING_CHARS and len(out["gaps"]) == 14
+def _long(n, note="Такого в профиле нет, подробности ниже. "):
+    gaps = [{"quote": f"Опыт работы с системой номер {i} " + "и очень длинным хвостом " * 5, "coverage": "none",
+             "note": note * 5} for i in range(n)]
+    return gaps, "Требования:\n" + "\n".join("- " + g["quote"] for g in gaps)
 
 
-@pytest.mark.parametrize("junk", [None, "text", [None, 1, {}, {"quote": "  "}]])
+def test_notes_go_before_any_requirement_line():
+    gaps, text = _long(10)
+    out = R.compose(60, "Стек совпадает.", "Задачи совпадают.", gaps, [text])
+    lines = out["reasoning"].split("\n")
+    assert len(out["reasoning"]) <= R.MAX_REASONING_CHARS
+    assert sum(l.startswith("⚠️ Требуют") for l in lines) == 10 and "…и ещё" not in out["reasoning"]
+    assert "подробности" in lines[3] and "подробности" not in lines[-1]      # the last notes are cut first
+
+
+@pytest.mark.parametrize("n", [16, 30, 80])
+def test_a_hidden_requirement_line_is_always_counted(n):
+    gaps, text = _long(n)
+    out = R.compose(60, "Стек совпадает.", "Задачи совпадают.", gaps, [text])
+    lines = out["reasoning"].split("\n")
+    shown = sum(l.startswith("⚠️ Требуют") for l in lines)
+    assert len(out["reasoning"]) <= R.MAX_REASONING_CHARS and len(out["gaps"]) == n
+    assert shown < n and lines[-1] == f"…и ещё пунктов требований: {n - shown}."
+
+
+@pytest.mark.parametrize("junk", [None, 7, ["a"], [None, 1, {}, {"quote": "  "}]])
 def test_junk_parts_do_not_crash(junk):
-    out = R.compose(50, None, junk, junk, junk, [None])
-    assert out["reasoning"].startswith("Оценка по роли — 50/100") and out["gaps"] == []
+    out = R.compose(50, junk, junk, junk, [None])
+    assert out["reasoning"] == "Умеренный фит по роли — 50/100" and out["gaps"] == []
 
 
 # --- scoring ------------------------------------------------------------------
@@ -297,8 +320,8 @@ ANSWER = {"relevance_score": 80, "insufficient_content": False, **PARTS}
 def test_llm_score_composes_from_parts():
     client = PartsLLM(ANSWER)
     out = llm.llm_score(client, ExtractResult(title="t", source_channel="@c"), BOARD)
-    assert out["score"] == 80 and out["reasoning"].startswith("Хороший фит по роли — 80/100")
-    assert len(out["gaps"]) == 4 and len(out["dropped"]) == 3
+    assert out["score"] == 80 and out["reasoning"].startswith("Сильный фит по роли — 80/100")
+    assert len(out["gaps"]) == 4 and len(out["dropped"]) == 2
     assert client.calls[0]["max_tokens"] == llm.SCORE_TOOL_MAX_TOKENS
 
 
@@ -309,8 +332,8 @@ def test_an_answer_with_ready_text_is_left_alone():
 
 def test_insufficient_content_says_what_is_missing():
     with pytest.raises(llm.InsufficientContent, match="только ссылка"):
-        llm.parse_score_tool_input({"relevance_score": None, "insufficient_content": True, "summary": "только ссылка",
-                                    "fits": [], "gaps": [], "risks": []})
+        llm.parse_score_tool_input({"relevance_score": None, "insufficient_content": True, "fit_stack": "",
+                                    "fit_duties": "", "gaps": [], "missing": "только ссылка"})
 
 
 def test_the_pipeline_keeps_the_gaps_and_logs_every_drop(conn, fake_fx, capsys):
@@ -319,10 +342,10 @@ def test_the_pipeline_keeps_the_gaps_and_logs_every_drop(conn, fake_fx, capsys):
     pipeline.run_to_gate(conn, item_id, deps=deps)
     item = store.get_item(conn, item_id)
     data = json.loads(item.extracted_json)
-    assert item.state == SURFACED and data["Обоснование"].startswith("Хороший фит по роли — 80/100")
-    assert len(data["requirement_gaps"]) == 4 and len(data["dropped_bullets"]) == 3
+    assert item.state == SURFACED and data["Обоснование"].startswith("Сильный фит по роли — 80/100")
+    assert len(data["requirement_gaps"]) == 4 and len(data["dropped_bullets"]) == 2
     log = capsys.readouterr().out
-    assert log.count(" dropped ") == 3 and "Роль не требует трудового стажа." in log
+    assert log.count(" dropped ") == 2 and "Роль не требует трудового стажа." in log
     assert "quotes not found in the posting: 1" in log
 
 

@@ -22,9 +22,9 @@ REQUIRED, OPTIONAL, UNKNOWN = "required", "optional", "unknown"
 _PLUS, _OTHER = "plus", "other"          # heading kinds, besides REQUIRED
 
 MIN_QUOTE_CHARS = 8          # shorter than this matches too many places
-MAX_GAP_LINES = 8
 MAX_QUOTE_SHOWN = 160
 MAX_REASONING_CHARS = 2800   # the card goes into one Telegram message
+MAX_FIT_SHOWN = 300
 
 # --- headings ----------------------------------------------------------------
 
@@ -256,7 +256,9 @@ _SEVERITY_TALK = re.compile(
     r"\bsoft\s+(?:expectation|preference)|\bno\s+(?:[\w-]+\s+){0,2}blockers?\b|(?:нет|без)\s+(?:\w+\s+){0,2}блокер|"
     r"\bno\s+(?:[\w-]+\s+){0,6}(?:is\s+|are\s+)?required\b(?=\s*(?:$|[.;,)]))",
     re.IGNORECASE)
-_LABELS = re.compile(r"\b(?:HARD|SOFT)\b")            # case-sensitive: the prompt's internal labels
+# «hard» / «soft» in Latin letters in any case are the prompt's internal labels («как hard», «HARD-секция»);
+# «hard-coded» and «software» are not.
+_LABELS = re.compile(r"(?<![A-Za-z-])(?:hard|soft)(?![A-Za-z]|-[A-Za-z])", re.IGNORECASE)
 
 
 def severity_talk(sentence: str) -> Optional[str]:
@@ -292,7 +294,8 @@ _WORDS = {
         (UNKNOWN, None): "❔ Насколько обязательно, в тексте не сказано: «{quote}».",
         "missing": "❔ В тексте не нашёл такой цитаты: «{quote}».",
         "short": "❔ Цитата слишком короткая, раздел не определяю: «{quote}».",
-        "more": "…и ещё пунктов: {n}.", "summary": "Оценка по роли",
+        "more": "…и ещё пунктов требований: {n}.",
+        "verdict": ("Сильный фит по роли", "Хороший фит по роли", "Умеренный фит по роли", "Слабый фит по роли"),
     },
     "en": {
         (REQUIRED, "section"): "⚠️ Required (section “{heading}”): “{quote}”.",
@@ -302,24 +305,29 @@ _WORDS = {
         (UNKNOWN, None): "❔ The posting does not say how mandatory: “{quote}”.",
         "missing": "❔ This quote is not in the posting: “{quote}”.",
         "short": "❔ Too short a quote to place in a section: “{quote}”.",
-        "more": "…and more items: {n}.", "summary": "Role fit",
+        "more": "…and {n} more requirement lines.",
+        "verdict": ("Strong role fit", "Good role fit", "Moderate role fit", "Weak role fit"),
     },
 }
-
-
-def _strings(value: Any) -> List[str]:
-    if isinstance(value, str):
-        value = [value]
-    return [s.strip() for s in value or [] if isinstance(s, str) and s.strip()]
 
 
 def _bare(sentence: str) -> str:
     return re.sub(r"^[\s✅⚠️➖❔•\-—]+", "", sentence)
 
 
-def compose(score: int, summary: str, fits: Any, gaps: Any, risks: Any,
-            texts: Sequence[Optional[str]], lang: str = "ru") -> Dict[str, Any]:
-    """{reasoning, gaps: [classified], dropped: [{field, text, matched}]} from the model's parts."""
+def verdict_line(score: int, lang: str = "ru") -> str:
+    """The first line of the card text, written by code from the score alone. PURE."""
+    words = _WORDS.get(lang, _WORDS["ru"])["verdict"]
+    band = 0 if score >= 75 else 1 if score >= 60 else 2 if score >= 50 else 3
+    return f"{words[band]} — {score}/100"
+
+
+def compose(score: int, fit_stack: Any, fit_duties: Any, gaps: Any, texts: Sequence[Optional[str]],
+            lang: str = "ru") -> Dict[str, Any]:
+    """{reasoning, gaps: [classified], dropped: [{field, kind, text, matched}]} from the model's parts.
+
+    A requirement line never disappears silently: when the text is too long the notes go first, then
+    whole lines from the least important, and every hidden one is counted in «…и ещё N»."""
     words = _WORDS.get(lang, _WORDS["ru"])
     dropped: List[Dict[str, str]] = []
 
@@ -331,11 +339,11 @@ def compose(score: int, summary: str, fits: Any, gaps: Any, risks: Any,
                 return False
         return True
 
-    summary = re.sub(r"\s*[-—–:]?\s*\d{1,3}\s*/\s*100\.?\s*$", "", (summary or "").strip()).rstrip(" .")
-    if not summary or not keep("summary", summary):
-        summary = words["summary"]
-    kept_fits = [_bare(s) for s in _strings(fits) if keep("fits", s)]
-    kept_risks = [_bare(s) for s in _strings(risks) if keep("risks", s)]
+    fits = []
+    for field, value in (("fit_stack", fit_stack), ("fit_duties", fit_duties)):
+        sentence = value.strip() if isinstance(value, str) else ""
+        if sentence and keep(field, sentence):
+            fits.append(_bare(sentence)[:MAX_FIT_SHOWN])
 
     classified: List[Dict[str, Any]] = []
     for g in gaps if isinstance(gaps, list) else []:
@@ -347,7 +355,7 @@ def compose(score: int, summary: str, fits: Any, gaps: Any, risks: Any,
         item["note"] = note if note and keep("note", note) else ""
         classified.append(item)
 
-    def line(item: Dict[str, Any]) -> str:
+    def line(item: Dict[str, Any], with_note: bool) -> str:
         quote = item["quote"].strip(" .;:")
         if len(quote) > MAX_QUOTE_SHOWN:
             quote = quote[:MAX_QUOTE_SHOWN].rsplit(" ", 1)[0] + "…"
@@ -356,18 +364,25 @@ def compose(score: int, summary: str, fits: Any, gaps: Any, risks: Any,
         else:
             template = words["short" if item.get("short") else "missing"]
         text = template.format(heading=(item["heading"] or "").strip(" :_"), quote=quote)
-        return f"{text} {_bare(item['note'])}".strip()
+        return f"{text} {_bare(item['note']) if with_note else ''}".strip()
 
     order = {REQUIRED: 0, OPTIONAL: 1, UNKNOWN: 2}
     ranked = sorted(classified, key=lambda g: (not g["found"], order[g["severity"]]))
-    shown = ranked[:MAX_GAP_LINES]
-    lines = [f"{summary} — {score}/100"]
-    lines += [f"✅ {s}" for s in kept_fits]
-    lines += [line(g) for g in shown if g["found"] and g["severity"] == REQUIRED]
-    lines += [f"⚠️ {s}" for s in kept_risks]
-    lines += [line(g) for g in shown if not (g["found"] and g["severity"] == REQUIRED)]
-    if len(ranked) > len(shown):
-        lines.append(words["more"].format(n=len(ranked) - len(shown)))
-    while len("\n".join(lines)) > MAX_REASONING_CHARS and len(lines) > 1:
-        lines.pop()
-    return {"reasoning": "\n".join(lines), "gaps": classified, "dropped": dropped}
+
+    def render(shown: int, noteless: int) -> str:
+        lines = [verdict_line(score, lang)] + [f"✅ {s}" for s in fits]
+        lines += [line(g, i < shown - noteless) for i, g in enumerate(ranked[:shown])]
+        if len(ranked) > shown:
+            lines.append(words["more"].format(n=len(ranked) - shown))
+        return "\n".join(lines)
+
+    shown, noteless = len(ranked), 0
+    reasoning = render(shown, noteless)
+    while len(reasoning) > MAX_REASONING_CHARS and shown:
+        if noteless < shown:
+            noteless += 1
+        else:
+            shown -= 1
+            noteless = shown
+        reasoning = render(shown, noteless)
+    return {"reasoning": reasoning, "gaps": classified, "dropped": dropped}

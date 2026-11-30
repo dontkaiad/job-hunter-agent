@@ -618,7 +618,7 @@ _SCORE_TOOL_TAIL = (
     "If the posting contains NO actual vacancy content to judge (only a link, a "
     "title with nothing else, or a request to open a page you cannot open), do "
     "NOT guess a score: set `insufficient_content` to true and `relevance_score` "
-    "to null, say in `summary` what is missing and leave the lists empty. "
+    "to null, say in `missing` what is missing and leave the other fields empty. "
     "Otherwise set `insufficient_content` to false."
 )
 
@@ -650,17 +650,20 @@ _TEXT_OUTPUT_FORMAT = (
 # mandatory each missed requirement is.
 _TOOL_OUTPUT_FORMAT = (
     "OUTPUT FORMAT (this constrains the PRESENTATION, not the judgment above). Code "
-    "writes the text the user reads; you supply its parts, every text field in the "
-    "SAME language as the posting:\n"
-    "- summary: a short verdict phrase about the role fit, WITHOUT the score number.\n"
-    "- fits: 1-3 FULL SHORT SENTENCES on what matches (role, stack, grade).\n"
+    "writes the text the user reads, including the verdict line; you supply only "
+    "these parts, every text field in the SAME language as the posting:\n"
+    "- fit_stack: ONE FULL SHORT SENTENCE on how the posting's stack matches the "
+    "candidate's, or an empty string.\n"
+    "- fit_duties: ONE FULL SHORT SENTENCE on how the role's responsibilities match "
+    "what the candidate does, or an empty string. Both are about stack and "
+    "responsibilities ONLY: never about level, grade, seniority, years, education, "
+    "requirements, location or terms.\n"
     "- gaps: EVERY requirement or wish of the posting that the candidate does not "
     "meet, or meets only partly. `quote` is that line of the posting copied "
     "CHARACTER FOR CHARACTER (never translated, shortened or paraphrased); "
     "`coverage` is 'none' or 'partial'; `note` is one sentence about the CANDIDATE "
     "only: what the profile has or lacks for it.\n"
-    "- risks: 0-2 FULL SHORT SENTENCES about the role itself that are not a "
-    "requirement the candidate misses (title against duties, domain, format).\n"
+    "There is no field for a verdict or for risks: do not put them anywhere.\n"
     "NEVER say, in any field, whether something is mandatory, optional, desirable, "
     "not required, not critical, not a blocker or learnable on the job, and never "
     "write HARD or SOFT: code decides that from your quotes. The presentation "
@@ -909,8 +912,8 @@ SCORE_TOOL: Dict[str, Any] = {
                 "type": "boolean",
                 "description": "True when the posting has no actual vacancy content to judge.",
             },
-            "summary": {"type": "string", "description": "Short verdict phrase, without the score."},
-            "fits": {"type": "array", "items": {"type": "string"}, "description": "What matches, 1-3 sentences."},
+            "fit_stack": {"type": "string", "description": "One sentence: how the stack matches."},
+            "fit_duties": {"type": "string", "description": "One sentence: how the responsibilities match."},
             "gaps": {
                 "type": "array",
                 "description": "Every requirement or wish the candidate misses, quoted from the posting.",
@@ -924,9 +927,9 @@ SCORE_TOOL: Dict[str, Any] = {
                     "required": ["quote", "coverage", "note"],
                 },
             },
-            "risks": {"type": "array", "items": {"type": "string"}, "description": "0-2 risks of the role itself."},
+            "missing": {"type": "string", "description": "Only for insufficient_content: what is missing."},
         },
-        "required": ["relevance_score", "insufficient_content", "summary", "fits", "gaps", "risks"],
+        "required": ["relevance_score", "insufficient_content", "fit_stack", "fit_duties", "gaps", "missing"],
     },
 }
 
@@ -940,17 +943,17 @@ def parse_score_tool_input(data: Dict[str, Any]) -> Dict[str, Any]:
     malformed score (a real parse failure).
     """
     reasoning = str(data.get("reasoning") or data.get("Обоснование") or "").strip()
-    in_parts = not reasoning and any(k in data for k in ("summary", "fits", "gaps", "risks"))
+    in_parts = not reasoning and any(k in data for k in ("fit_stack", "fit_duties", "gaps"))
     raw_score = data.get("relevance_score")
     if data.get("insufficient_content") is True or raw_score is None:
-        raise InsufficientContent((reasoning or str(data.get("summary") or ""))[:300])
+        raise InsufficientContent((reasoning or str(data.get("missing") or ""))[:300])
     try:
         score = int(round(float(raw_score)))
     except (TypeError, ValueError):
         raise ValueError(f"score not numeric: {raw_score!r}")
     out: Dict[str, Any] = {"score": max(0, min(100, score)), "reasoning": reasoning}
     if in_parts:
-        out["parts"] = {k: data.get(k) for k in ("summary", "fits", "gaps", "risks")}
+        out["parts"] = {k: data.get(k) for k in ("fit_stack", "fit_duties", "gaps")}
     return out
 
 
@@ -1411,7 +1414,7 @@ def llm_extract(
 # names, so a share of Cyrillic is enough (the drafts' majority rule is not).
 _CYRILLIC_SHARE_RU = 0.2
 _LANGUAGE_LINE = (
-    "\n\nLANGUAGE (MANDATORY): write `summary`, every `fits` and `risks` sentence and every `note` "
+    "\n\nLANGUAGE (MANDATORY): write `fit_stack`, `fit_duties`, every `note` and `missing` "
     "in {language}. Keep each `quote` exactly as the posting has it."
 )
 
