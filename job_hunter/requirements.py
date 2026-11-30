@@ -26,6 +26,7 @@ _PLUS, _OTHER, _DUTIES = "plus", "other", "duties"          # heading kinds, bes
 MIN_QUOTE_CHARS = 8          # shorter than this matches too many places
 MAX_QUOTE_SHOWN = 160
 MAX_BLOCK_CHARS = 1800       # beyond this ❔ lines, then ➖ lines, go under «…и ещё N»; ⚠️ lines always stay
+                             # (the safety net's lines count towards neither limit: they hide nothing)
 HARD_BLOCK_CHARS = 2400      # ⚠️ lines alone above this: their quotes are shortened
 _QUOTE_STEPS = (MAX_QUOTE_SHOWN, 100, 70, 45)
 MAX_CARD_CHARS = 2600        # block + the model's opinion in a Telegram card
@@ -324,10 +325,16 @@ def _sentences(text: str) -> List[Tuple[int, int]]:
 def insisting_sentences(texts: Sequence[Optional[str]], quotes: Sequence[str]) -> List[Dict[str, Any]]:
     """[{word, text, at}] of the sentences that say non-negotiable / required / must / обязательно and that no
     quote covers: none holds the word itself or most of the sentence. ``at`` is where the word stands in
-    ``text``. A negated word does not count. PURE."""
+    ``text``. A negated word does not count.
+
+    Only the requirements sections are read; when neither the post nor the page has one, only the text that
+    stands under no heading. Hiring steps, the company, legal notices under a heading say «must» too. PURE."""
     out: List[Dict[str, Any]] = []
     seen = set()
-    for text in (t for t in texts if t):
+    present = [t for t in texts if t]
+    wanted = REQUIRED if any(h["kind"] == REQUIRED for t in present for h in find_headings(t)) else None
+    for text in present:
+        headings = find_headings(text)
         covered = [s for q in quotes for s in _spans(_needle(q), text)]
         for start, end in _sentences(text):
             sentence = text[start:end]
@@ -339,6 +346,9 @@ def insisting_sentences(texts: Sequence[Optional[str]], quotes: Sequence[str]) -
             if not word:
                 continue
             at, to = start + word.start(), start + word.end()
+            section = _section_at(headings, at)
+            if (section["kind"] if section else None) != wanted:
+                continue
             if any(a < to and b > at for a, b in covered) or \
                     2 * sum(max(0, min(b, end) - max(a, start)) for a, b in covered) >= end - start:
                 continue
@@ -539,10 +549,10 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
         quote = clip(item["quote"].strip(" .;:"), limit)
         return template.format(heading=(item["heading"] or "").strip(" :_"), quote=quote) + words[item["coverage"]]
 
-    def render(n_optional: int, n_unsure: int, limit: int) -> str:
+    def render(n_optional: int, n_unsure: int, limit: int, safety: bool = True) -> str:
         lines = [words["title"]] + [line(i, limit) for i in required]
         lines += [words["flagged"].format(word=f["word"].lower(), quote=excerpt(f["text"].strip(" .;:"), f["at"], limit))
-                  for f in flagged]
+                  for f in flagged if safety]
         lines += [line(i, limit) for i in optional[:n_optional] + unsure[:n_unsure]]
         hidden = len(optional) - n_optional + len(unsure) - n_unsure
         if hidden:
@@ -551,18 +561,21 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
             lines.append(words["count"].format(n=sum(i["coverage"] == STATED for i in items), m=len(items)))
         return "\n".join(lines)
 
+    def size(limit: int) -> int:                          # what counts towards the limits
+        return len(render(n_optional, n_unsure, limit, safety=False))
+
     n_optional, n_unsure = len(optional), len(unsure)
-    block = render(n_optional, n_unsure, MAX_QUOTE_SHOWN)
-    while len(block) > MAX_BLOCK_CHARS and (n_optional or n_unsure):
+    limit = MAX_QUOTE_SHOWN
+    while size(limit) > MAX_BLOCK_CHARS and (n_optional or n_unsure):
         if n_unsure:
             n_unsure -= 1
         else:
             n_optional -= 1
-        block = render(n_optional, n_unsure, MAX_QUOTE_SHOWN)
-    for limit in _QUOTE_STEPS[1:]:
-        if len(block) <= HARD_BLOCK_CHARS:
+    for shorter in _QUOTE_STEPS[1:]:
+        if size(limit) <= HARD_BLOCK_CHARS:
             break
-        block = render(n_optional, n_unsure, limit)
+        limit = shorter
+    block = render(n_optional, n_unsure, limit)
     return {"block": block, "items": items, "skipped": skipped, "flagged": flagged}
 
 

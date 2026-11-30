@@ -225,7 +225,6 @@ def test_english_posting_english_templates():
               {"quote": "Solid grounding in observability practices", "coverage": "yes", "evidence": "Git"}]
     assert R.build(answer, [FLAT_EN], HANDS)["block"].split("\n") == [
         "Requirements in the posting:",
-        "⚠️ Says “required” (found by code): “Strong English communication is required”",
         "➖ Not mandatory (section “Desired”): “Experience with event-streaming systems” — not stated in the profile.",
         "✅ Stated in the profile: 1 of 2.",
     ]
@@ -578,7 +577,7 @@ def test_a_quote_covers_a_sentence_by_its_word_or_its_bulk(quote, flagged):
 
 
 def test_the_flagged_line_is_written_by_code_and_says_nothing_about_the_profile():
-    text = "Требования:\n- Опыт разработки сервисов\n\nЭтапы найма\nНочные дежурства обязательны для всех."
+    text = "Требования:\n- Опыт разработки сервисов\n- Ночные дежурства обязательны для всех."
     out = R.build([{"quote": "Опыт разработки сервисов", "coverage": "no", "evidence": ""}], [text], HANDS)
     line = next(l for l in out["block"].split("\n") if "нашёл код" in l)
     assert line == "⚠️ Сказано «обязательны» (нашёл код): «Ночные дежурства обязательны для всех»"
@@ -590,12 +589,31 @@ def test_an_empty_answer_still_shows_what_the_posting_insists_on():
     assert out["block"].split("\n")[1:] == ["⚠️ Says “must” (found by code): “You must overlap with our hours”"]
 
 
-def test_a_quote_left_out_as_a_duty_does_not_cover_the_sentence():
-    duty = "Keep the on-call rota of the warehouse platform and the weekly report for all of its owners"
-    text = (f"Responsibilities:\n- {duty}, and just like every other engineer who has ever joined this team, you must write postmortems"
-            "\n\nRequirements:\n- Python services in production")
-    out = R.build([{"quote": duty, "coverage": "no", "evidence": ""}], [text], HANDS)
-    assert [i["quote"] for i in out["skipped"]] == [duty] and [f["word"] for f in out["flagged"]] == ["must"]
+SCOPED = ("Мы строим сервисы, ночные смены обязательны.\n\n"
+          "О компании\nКаждый обязан расти, отчёты обязательны.\n\n"
+          "Требования\n- Опыт разработки сервисов\n- You must overlap with our hours.\n\n"
+          "Будет плюсом\n- You must love graphs and charts.\n\n"
+          "Этапы найма\nCandidates who meet the required criteria move on.\n\n"
+          "Условия\nA background check is conducted as required by law.")
+
+
+def test_only_the_requirements_section_is_read():
+    assert _flagged(SCOPED) == ["must"]
+    assert R.insisting_sentences([SCOPED], [])[0]["text"] == "You must overlap with our hours."
+
+
+def test_a_section_in_the_page_closes_the_headingless_post():
+    post = "We build tools. Night duty is required from everyone."
+    page = "Requirements:\n- You must overlap with our hours."
+    assert [f["word"] for f in R.insisting_sentences([post, page], [])] == ["must"]
+
+
+def test_without_a_requirements_section_only_text_under_no_heading_is_read():
+    text = ("We build tools. Travel is required twice a year.\n\n"
+            "About us\nEveryone must be kind here.\n\n"
+            "Benefits\nChecks are made as required by law.\n\n"
+            "Location\nYou must live nearby.")
+    assert [f["text"] for f in R.insisting_sentences([text], [])] == ["Travel is required twice a year."]
 
 
 def test_a_long_sentence_is_cut_in_front_of_the_word():
@@ -603,6 +621,18 @@ def test_a_long_sentence_is_cut_in_front_of_the_word():
     out = R.build([], [sentence + "."], HANDS)
     line = out["block"].split("\n")[1]
     assert "night duty is required" in line and line.count("…") >= 1 and len(line) < 230
+
+
+def test_flagged_lines_take_no_room_from_the_other_lines():
+    optional = [f"Experience with the warehouse subsystem number {i} and its many integrations" for i in range(11)]
+    insisting = [f"You must handle duty number {i} of the on-call rota every single week." for i in range(6)]
+    answer = [{"quote": q, "coverage": "no", "evidence": ""} for q in optional]
+    plain = "Requirements:\n- Python services\n\nNice to have:\n- " + "\n- ".join(optional)
+    loud = plain.replace("- Python services", "- Python services\n- " + "\n- ".join(insisting))
+    without, with_net = (R.build(answer, [t], HANDS)["block"].split("\n") for t in (plain, loud))
+    assert [l for l in with_net if "found by code" not in l] == without
+    assert sum("found by code" in l for l in with_net) == 6 and sum(l.startswith("➖") for l in with_net) >= 8
+    assert len("\n".join(with_net)) > R.MAX_BLOCK_CHARS
 
 
 def test_flagged_lines_are_never_hidden():
