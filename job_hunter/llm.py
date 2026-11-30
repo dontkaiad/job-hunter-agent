@@ -1406,6 +1406,70 @@ def llm_score(
     return parse_score_response(text)
 
 
+# The requirement list of a card about to be surfaced (requirements.build shows it). It does not score
+# and cannot park: its only output is quotes and what the profile states about each.
+REQUIREMENTS_MAX_TOKENS = 3000
+REQUIREMENTS_TOOL: Dict[str, Any] = {
+    "name": "submit_requirements",
+    "description": "Submit the posting's requirements, each compared with the candidate's profile lists.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "requirements": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "quote": {"type": "string", "description": "The posting's line, character for character."},
+                        "coverage": {"type": "string", "enum": ["yes", "partial", "no"]},
+                        "evidence": {"type": "string", "description": "A profile line, character for character; empty for 'no'."},
+                    },
+                    "required": ["quote", "coverage", "evidence"],
+                },
+            },
+        },
+        "required": ["requirements"],
+    },
+}
+
+
+def build_requirements_system(profile: Profile) -> str:
+    """PURE. The candidate's lists come from the profile; nothing personal is in the code."""
+    return (
+        "You list the requirements of a job posting and compare each with the candidate's profile "
+        "lists. Answer only by calling the `submit_requirements` tool.\n"
+        "- List EVERY requirement and wish the posting states about the candidate (skills, tools, "
+        "experience, years, education, language, qualities), one item per requirement as the posting "
+        "separates them, wherever they stand. Not the duties, not what the company offers.\n"
+        "- quote: that line of the posting copied CHARACTER FOR CHARACTER: never translated, "
+        "shortened, merged or paraphrased.\n"
+        "- coverage: 'yes' only when a line of HANDS-ON states it; 'partial' when a line states a part "
+        "of it, or it stands only under IN DEVELOPMENT; otherwise 'no'. The lists are deliberately "
+        "incomplete: 'no' only means the lists do not state it.\n"
+        "- evidence: for 'yes' and 'partial', ONE line of HANDS-ON or IN DEVELOPMENT copied CHARACTER "
+        "FOR CHARACTER; for 'no', an empty string. Nothing under NEVER CLAIM is evidence.\n\n"
+        f"HANDS-ON:\n{_render_bullets(profile.hands_on)}\n\n"
+        f"IN DEVELOPMENT:\n{_render_bullets(profile.in_development)}\n\n"
+        f"NEVER CLAIM:\n{_render_bullets(profile.never_claim)}"
+    )
+
+
+@_labelled("requirements")
+def llm_requirements(client: LLMClient, raw_text: str, fetched_text: Optional[str], profile: Profile,
+                     model: str = CHEAP_MODEL) -> List[Dict[str, Any]]:
+    """[{quote, coverage, evidence}] for one posting (one cheap call)."""
+    system = build_requirements_system(profile)
+    user = "POSTING:\n" + (raw_text or "")
+    if fetched_text:
+        user += "\n\nFETCHED PAGE TEXT (the full vacancy from the link in the posting):\n" + fetched_text
+    data = client.complete_tool(system, user, REQUIREMENTS_TOOL, max_tokens=REQUIREMENTS_MAX_TOKENS, model=model,
+                                cache_system=should_cache_system(system, model, [REQUIREMENTS_TOOL]), temperature=0.0)
+    found = data.get("requirements") if isinstance(data, dict) else None
+    if not isinstance(found, list):
+        raise ValueError("requirements answer carries no list")
+    return found
+
+
 HIGHLIGHT_SYSTEM = (
     "A candidate is about to apply to the job posting below. Write ONE short sentence in Russian "
     "(at most 25 words): which part of the candidate's REAL experience to emphasise for THIS posting. "

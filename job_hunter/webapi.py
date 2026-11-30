@@ -65,7 +65,8 @@ from . import vacancy_fetch
 from . import verdict as verdict_mod
 from .clock import now_utc
 from .config import Config, load_config
-from .pipeline import HIGHLIGHT_KEY, REASONING_KEY, Deps
+from . import requirements
+from .pipeline import HIGHLIGHT_KEY, REASONING_KEY, REQUIREMENTS_KEY, Deps
 from .profile import Profile, load_profile
 from .schema_extract import ExtractResult, from_dict
 from .states import (
@@ -538,6 +539,8 @@ def _build_item_detail(
     ex, data = _parse_extracted(item.extracted_json)
 
     reasoning = data.get(REASONING_KEY)
+    block = data.get(REQUIREMENTS_KEY)
+    block = block if isinstance(block, str) else None
     v = None
     if item.state in verdict_mod.PENDING_STATES:
         now = now_utc()
@@ -545,7 +548,9 @@ def _build_item_detail(
                         (config or get_config()).surface_threshold)
         # «Обоснование»: the code's verdict line first, the stored model text, then the flags.
         reasoning = verdict_mod.compose_reasoning(
-            v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY))
+            v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY), block)
+    elif block:
+        reasoning = requirements.with_opinion(block, reasoning if isinstance(reasoning, str) else None)
     draft = data.get("draft")
     research = data.get("research")
 

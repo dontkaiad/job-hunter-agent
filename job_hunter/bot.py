@@ -23,7 +23,7 @@ import psycopg
 
 from . import add_by_url as add_by_url_mod
 from . import fx as fx_mod
-from . import pipeline, research_fetch, store
+from . import pipeline, requirements, research_fetch, store
 from . import verdict as verdict_mod
 from .clock import now_utc
 from .config import Config, load_config
@@ -297,7 +297,8 @@ def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None,
     # --- Zone 3: verdict (Обоснование, Sonnet rationale) -----------------
     # Reserved top-level key, fallback to the first deterministic reason. ``reasoning_override``:
     # the same text with the apply verdict composed around it (JobHunterBot._verdict_reasoning).
-    reasoning = reasoning_override or data.get("Обоснование")
+    reasoning = reasoning_override or requirements.with_opinion(data.get(pipeline.REQUIREMENTS_KEY),
+                                                                data.get("Обоснование"))
     if not reasoning and ex.reasons:
         reasoning = ex.reasons[0]
     if reasoning:
@@ -1049,7 +1050,7 @@ class JobHunterBot:
             )
             stored = data.get(pipeline.REASONING_KEY)
             return verdict_mod.compose_reasoning(result, stored if isinstance(stored, str) else None,
-                                             data.get(pipeline.HIGHLIGHT_KEY))
+                                             data.get(pipeline.HIGHLIGHT_KEY), data.get(pipeline.REQUIREMENTS_KEY))
         except Exception as exc:  # noqa: BLE001
             print(f"[verdict] id={item.id} card sent without a verdict: {type(exc).__name__}", flush=True)
             return None
@@ -1431,6 +1432,7 @@ def build_deps(cfg: Config) -> Deps:
         topic_gate_enforce=cfg.topic_gate_enforce,
         topic_score_sample_share=cfg.topic_score_sample_share,
         verdict_highlight=True,
+        requirement_lines=True,
     )
 
 

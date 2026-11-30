@@ -246,6 +246,9 @@ PROFILE_REQUIREMENTS = (
         ("eligibility.home_markets.excluded_as",
          lambda p: not _home_markets(p) or any(m.excluded_as for m in _home_markets(p))),
     )),
+    ("requirements", lambda deps: bool(getattr(deps, "requirement_lines", False)), (
+        ("hands_on", lambda p: bool(getattr(p, "hands_on", None))),
+    )),
     ("verdict", lambda deps: True, (        # the apply verdict has no switch
         ("salary_floor_rub", lambda p: bool(getattr(p, "salary_floor_rub", None))),
         ("years_experience.ai", lambda p: getattr(p, "ai_years", None) is not None),
