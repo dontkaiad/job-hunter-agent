@@ -68,6 +68,7 @@ class Achievement:
     id: str
     ru: str
     en: str
+    in_letters: bool = True      # false: kept in the profile, never put into a letter
 
 
 @dataclass(frozen=True)
@@ -186,7 +187,10 @@ def _parse_achievements(raw: Any) -> List[Achievement]:
         aid, ru, en = (_as_str(entry.get(k)) for k in ("id", "ru", "en"))
         if aid and ru and en and aid not in seen:
             seen.add(aid)
-            out.append(Achievement(id=aid, ru=" ".join(ru.split()), en=" ".join(en.split())))
+            flag = entry.get("in_letters", True)
+            out.append(Achievement(id=aid, ru=" ".join(ru.split()), en=" ".join(en.split()),
+                                   # anything but a clear yes keeps the phrase out of letters
+                                   in_letters=flag is True))
     return out
 
 

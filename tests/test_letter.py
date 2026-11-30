@@ -257,5 +257,19 @@ def test_an_ending_in_one_language_only_does_not_count():
     assert p.letter_ending == {} and not letter.enabled(p)
 
 
+def test_a_phrase_marked_not_for_letters_never_gets_in():
+    data = {"hands_on": ["LLM assistants: Claude"], "letter": {"ending": ENDING}, "achievements": [
+        {"id": "a", "ru": "Сделала раз.", "en": "I did one."}, {"id": "b", "ru": "Сделала два.", "en": "I did two."},
+        {"id": "hidden", "ru": "Ускорила на 77%.", "en": "I sped it up by 77%.", "in_letters": False}]}
+    p = parse_profile(data)
+    assert [x.id for x in p.achievements] == ["a", "b", "hidden"] and [x.id for x in letter.usable(p)] == ["a", "b"]
+    assert "77" not in letter.system_prompt(p) and "hidden" not in json.dumps(letter.tool(p))
+    parts, chosen = letter.parse({"achievements": [{"id": "hidden", "lead_in": ""}, {"id": "a", "lead_in": ""}]}, p)
+    assert [x.id for x in chosen] == ["a"] and letter.unknown_numbers("77%", p) == ["77"]
+    assert letter.enabled(p)
+    data["achievements"][1]["in_letters"] = "yes please"          # not a clear yes: kept out
+    assert not letter.enabled(parse_profile(data))
+
+
 def test_word_count_ignores_the_link():
     assert letter.word_count("Раз два, три-четыре https://example.test/a/b") == 3

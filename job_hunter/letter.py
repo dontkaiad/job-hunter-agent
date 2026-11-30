@@ -25,9 +25,14 @@ _GREETING = {"ru": "Здравствуйте!", "en": "Hello,"}
 _CYRILLIC_SHARE_RU = 0.2          # a Russian posting is full of Latin tool names
 
 
+def usable(profile: Optional[Profile]) -> List[Any]:
+    """The achievements a letter may take (the profile can keep one and mark it not for letters)."""
+    return [a for a in getattr(profile, "achievements", None) or [] if a.in_letters]
+
+
 def enabled(profile: Optional[Profile]) -> bool:
-    """The results-first letter needs the achievements and the ending from the profile."""
-    return bool(getattr(profile, "achievements", None) and getattr(profile, "letter_ending", None))
+    """The results-first letter needs two usable achievements and the ending from the profile."""
+    return len(usable(profile)) >= 2 and bool(getattr(profile, "letter_ending", None))
 
 
 def letter_lang(posting: str) -> str:
@@ -71,9 +76,9 @@ def numbers(text: str) -> List[str]:
 
 
 def unknown_numbers(text: str, profile: Profile) -> List[str]:
-    """Numbers of ``text`` that no achievement of the profile contains. PURE."""
+    """Numbers of ``text`` that no achievement usable in letters contains. PURE."""
     known = set()
-    for a in profile.achievements:
+    for a in usable(profile):
         known.update(numbers(a.ru))
         known.update(numbers(a.en))
     return sorted(set(numbers(text)) - known)
@@ -168,7 +173,7 @@ def _clean(text: Any) -> str:
 def parse(data: Any, profile: Profile) -> Tuple[Dict[str, Any], List[Any]]:
     """The tool answer cleaned, and the chosen achievements (known ids, no repeats, three at most). PURE."""
     data = data if isinstance(data, dict) else {}
-    by_id = {a.id: a for a in profile.achievements}
+    by_id = {a.id: a for a in usable(profile)}
     picks, chosen, seen = [], [], set()
     for entry in data.get("achievements") if isinstance(data.get("achievements"), list) else []:
         aid = entry.get("id") if isinstance(entry, dict) else None
@@ -215,7 +220,7 @@ def tool(profile: Profile) -> Dict[str, Any]:
                     "items": {
                         "type": "object",
                         "properties": {
-                            "id": {"type": "string", "enum": [a.id for a in profile.achievements]},
+                            "id": {"type": "string", "enum": [a.id for a in usable(profile)]},
                             "lead_in": {"type": "string", "description": "A few words before the phrase, or empty."},
                         },
                         "required": ["id", "lead_in"],
@@ -232,7 +237,7 @@ def tool(profile: Profile) -> Dict[str, Any]:
 def system_prompt(profile: Profile) -> str:
     """PURE. Generic rules; the candidate's data comes from the profile."""
     gender = llm._gender_rule(profile.gender)
-    achievements = "\n".join(f"- id={a.id}\n  RU: {a.ru}\n  EN: {a.en}" for a in profile.achievements)
+    achievements = "\n".join(f"- id={a.id}\n  RU: {a.ru}\n  EN: {a.en}" for a in usable(profile))
     return (
         "You prepare the parts of a SHORT cover letter to a recruiter or hiring manager. Business-like and "
         "human, about RESULTS, not about the stack. Answer only by calling `submit_letter`.\n"

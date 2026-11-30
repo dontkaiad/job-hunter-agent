@@ -117,7 +117,8 @@ draft_intro:
 # The results-first cover letter. Both keys together switch it on; without them the older draft is written.
 # achievements: ready-made phrases, the letter's ONLY source of achievements and numbers. The model picks two or
 # three for a vacancy and writes a lead-in; code inserts the phrase verbatim. Write them in the first person
-# without the pronoun in Russian, with «I» in English. Fictional below.
+# without the pronoun in Russian, with «I» in English. Add `in_letters: false` to keep a phrase out of letters.
+# Fictional below.
 achievements:
   - id: support_bot
     ru: "Сделала помощника поддержки для 200 сотрудников: он закрывает 40% обращений сам."
