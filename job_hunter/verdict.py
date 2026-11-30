@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Callable, Iterable, List, Optional, Sequence
+from typing import Callable, Container, Iterable, List, Optional, Sequence
 
 from . import geo, repeats, requirements, scoring
 from .schema_extract import ExtractResult
@@ -24,7 +24,7 @@ LABELS = {scoring.VERDICT_YES: "да", scoring.VERDICT_MAYBE: "под вопро
 class Verdict:
     verdict: str                    # yes | maybe | no
     reason: str                     # the main reason
-    flags: List[scoring.Flag]       # blocking, then soft, then badges
+    flags: List[scoring.Flag]       # blocking, soft, cap, badges
 
     @property
     def headline(self) -> str:
@@ -38,7 +38,10 @@ class Verdict:
 
 
 def evaluate(item_id: int, extracted: ExtractResult, extract_mode: Optional[str], score: Optional[float],
-             profile, history: Iterable[repeats.PastDecision], now: datetime, threshold: float) -> Verdict:
+             profile, history: Iterable[repeats.PastDecision], now: datetime, threshold: float, *,
+             stored: Container[str], geo_verdict: Optional[str]) -> Verdict:
+    """``stored``: the keys of the stored extraction as they are (``extracted`` has every field, so it cannot
+    tell a missing one); ``geo_verdict``: the geo guard's, as recorded on the card."""
     ex = extracted
     floor_rub = getattr(profile, "salary_floor_rub", None)
     floor_eur = getattr(profile, "salary_floor_eur", None)
@@ -46,7 +49,7 @@ def evaluate(item_id: int, extracted: ExtractResult, extract_mode: Optional[str]
     applied, declined = repeats.find_repeats(item_id, ex.company, ex.title, history, now)
     abroad = geo.is_abroad(ex.job_country, getattr(profile, "eligibility", None))
     found = [
-        # order = priority of the main reason: blocking, soft, badges
+        # order = priority of the main reason: blocking, soft, cap, badges
         scoring.salary_below_floor_flag(*pay),
         scoring.already_applied_flag(applied.at if applied else None),
         scoring.geo_excluded_flag(ex.ru_excluded, ex.ru_excluded_requirement, ex.work_format, ex.relocation),
@@ -54,6 +57,7 @@ def evaluate(item_id: int, extracted: ExtractResult, extract_mode: Optional[str]
         scoring.visa_unclear_flag(ex.work_format, abroad, ex.visa_sponsorship_explicit),
         scoring.previously_declined_flag(declined.at if declined else None, declined.reason if declined else None),
         scoring.salary_from_below_floor_flag(*pay),
+        scoring.geo_unchecked_flag(stored, geo_verdict),
         scoring.part_time_badge(ex.employment),
         scoring.travel_badge(ex.travel_pct),
     ]

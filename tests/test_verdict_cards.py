@@ -11,7 +11,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from job_hunter import bot, llm, pipeline, store, vacancy_fetch, webapi
+from job_hunter import bot, geo, llm, pipeline, store, vacancy_fetch, webapi
 from job_hunter.clock import now_utc
 from job_hunter.config import Config
 from job_hunter.pipeline import Deps
@@ -30,6 +30,12 @@ PROFILE = parse_profile({
     "salary_floor_eur": 2000, "salary_floor_rub": 200000, "years_experience": {"it": 5, "ai": 2},
     "eligibility": {"home_markets": [{"names": ["freedonia"]}]},
 })
+
+
+@pytest.fixture(autouse=True)
+def geo_facts(monkeypatch):
+    """The geo guard as it runs in production, over invented facts that let every card through."""
+    monkeypatch.setattr(geo, "llm_geo_facts", lambda *a, **kw: geo.GeoFacts(remote_scope="worldwide"))
 
 
 def _llm(extract: dict, score: int) -> FakeLLM:
@@ -83,7 +89,7 @@ def _harvest_stub(conn, *, fail_page_extract=False):
                                          host="example.test", text=card["page_text"])
 
     deps = Deps(llm_client=fake, fx=FakeFx(), profile=PROFILE, score_prompt_version="v2",
-                fetch_enabled=True, fetch_fn=fetch)
+                fetch_enabled=True, fetch_fn=fetch, geo_guard=True)
     item_id = store.insert_item(conn, raw_text=card["raw_text"], source_channel="@fixture", source_message_id="stub")
     pipeline.run_to_gate(conn, item_id, deps=deps)          # first harvest: insufficient, parked
     pipeline.run_to_gate(conn, item_id, deps=deps)          # next one: page fetched, extracted again, scored
@@ -94,7 +100,8 @@ def _harvest(conn, name, *, extract=None, score=None, raw=None, mid=None, **deps
     """One card through T1..T4 with a fake model. Returns (item, fake)."""
     card = CARDS[name]
     fake = _llm(extract or card["extract"], card["score"] if score is None else score)
-    deps = Deps(llm_client=fake, fx=FakeFx(), profile=PROFILE, score_prompt_version="v2", **deps_kw)
+    deps = Deps(llm_client=fake, fx=FakeFx(), profile=PROFILE, score_prompt_version="v2", geo_guard=True,
+                **deps_kw)
     item_id = store.insert_item(conn, raw_text=raw or card["raw_text"], source_channel="@fixture",
                                 source_message_id=mid or name)
     pipeline.run_to_gate(conn, item_id, deps=deps)
@@ -306,6 +313,19 @@ def test_highlight_is_asked_only_for_a_yes_and_shown_last_but_flags(conn, client
     assert len(asked) == 1 and "RAG over a vector store" in asked[0]["user"]
     assert client.get(f"/api/items/{item.id}").json()["reasoning"].split("\n") == [
         "Откликаться: да — стоп-факторов нет", "Фит — 52/100", "✅ Что подчеркнуть: опыт с RAG", "ℹ️ Part-time"]
+
+
+def test_a_card_whose_geo_call_failed_is_maybe_and_gets_no_highlight(conn, client, monkeypatch):
+    def down(*a, **kw):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(geo, "llm_geo_facts", down)
+    item, fake = _harvest(conn, "lead_title_reachable", verdict_highlight=True)
+    assert item.state == SURFACED and item.geo_verdict is None
+    assert not [c for c in fake.calls if "ONE short sentence in Russian" in c["system"]]
+    assert _rows(client)[item.id]["verdict"] == "maybe"
+    reasoning = client.get(f"/api/items/{item.id}").json()["reasoning"].split("\n")
+    assert reasoning[0] == "Откликаться: под вопросом — Гео не проверено" and "⚠️ Гео не проверено" in reasoning
 
 
 def test_no_highlight_call_for_a_no_or_when_switched_off(conn):

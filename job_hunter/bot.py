@@ -1085,6 +1085,7 @@ class JobHunterBot:
             result = verdict_mod.evaluate(
                 item.id, from_dict(data), item.extract_mode, item.relevance_score, self.deps.profile,
                 store.list_past_decisions(self.conn, now), now, self.cfg.surface_threshold,
+                stored=data, geo_verdict=item.geo_verdict,
             )
             stored = data.get(pipeline.REASONING_KEY)
             return verdict_mod.compose_reasoning(result, stored if isinstance(stored, str) else None,
