@@ -65,6 +65,14 @@ def test_the_section_decides(text, quote, expected):
     assert _sev(quote, text) == expected
 
 
+@pytest.mark.parametrize("heading, kind", [
+    ("Что ожидаем от кандидатов:", "required"), ("Вам предстоит:", "other"), ("Какие задачи вас ждут:", "other"),
+    ("To apply:", "other"), ("How we work", "other"),
+])
+def test_heading_variants(heading, kind):
+    assert [h["kind"] for h in R.find_headings(heading + "\n- пункт")] == [kind]
+
+
 def test_you_might_thrive_is_not_a_requirements_section():
     text = ("In this role you will own delivery You might thrive in this role if you Bring 5+ years of experience")
     assert _sev("Bring 5+ years of experience", text)[:2] == ("unknown", None)
