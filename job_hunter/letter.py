@@ -108,7 +108,8 @@ def unknown_numbers(text: str, profile: Profile) -> List[str]:
 def check_quote(quote: Any, posting: str, profile: Profile) -> Tuple[Optional[str], str]:
     """(the task as the VACANCY words it, status). None when the sentence has to be left out: nothing
     quoted, too long or too short, not in the vacancy word for word (case, spaces, quote marks and dashes
-    aside), or carrying a number the achievements do not have. PURE."""
+    aside), carrying a number the achievements do not have, or being a requirement rather than a task (it
+    reads as one, or stands under a requirements heading). PURE."""
     # line breaks are left as they are: find_quote reads them and the bullets after them itself
     text = str(quote or "").strip(" \t\r\n.;:,«»\"'“”")
     if not text:
@@ -123,6 +124,10 @@ def check_quote(quote: Any, posting: str, profile: Profile) -> Tuple[Optional[st
         return None, "too long"
     if words < QUOTE_MIN_WORDS:
         return None, "too short"
+    if requirements.reads_as_requirement(found):
+        return None, "reads as a requirement"
+    if requirements.in_requirements_section(posting, start):
+        return None, "from a requirements section"
     if unknown_numbers(found, profile):
         return None, "has a number"
     return found, "used"

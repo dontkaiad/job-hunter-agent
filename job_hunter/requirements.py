@@ -187,7 +187,7 @@ _NOT_MANDATORY = re.compile(
     r"не\s+(?:является\s+|явля\w+\s+)?(?:строго\s+)?(?:обязател|необходим)|необязател|"
     r"\bnot\s+(?:strictly\s+)?(?:required|mandatory|necessary)\b", re.IGNORECASE)
 _PLUS_MARK = re.compile(
-    r"будет\s+(?:большим\s+)?(?:плюсом|преимуществом)|плюсом\s+будет|как\s+плюс|желательн|приветствуется|"
+    r"буд(?:ет|ут)\s+(?:большим\s+)?(?:плюсом|преимуществом)|плюсом\s+будет|как\s+плюс|желательн|приветству[ею]тся|"
     r"\bpreferred\b|\bnice[- ]to[- ]have\b|\b(?:a|an)\s+(?:\w+\s+)?plus\b|\bbonus\b|\bdesired\b|\boptional\b",
     re.IGNORECASE)
 _MANDATORY_MARK = re.compile(
@@ -244,6 +244,33 @@ def classify(quote: str, texts: Sequence[Optional[str]]) -> Dict[str, Any]:
     if kind == _PLUS:
         return {**found, "severity": OPTIONAL, "source": "section"}
     return {**found, "severity": UNKNOWN, "source": None}
+
+
+# --- does a line read as a requirement? --------------------------------------
+
+# words a requirement uses and a task normally does not
+_REQUIREMENT_WORDS = re.compile(
+    r"(?<!\w)(?:опыт\w*|лет|знани\w*|знать|умени\w*|уметь|умеете|владени\w*|владеть|понимани\w*|навык\w*|образовани\w*)(?!\w)|"
+    r"\b(?:experience[d]?|years?|knowledge|familiarity|proficien\w+|understanding\s+of|ability\s+to|skills?)\b",
+    re.IGNORECASE)
+# the same words inside the names of things one builds
+_NOT_ABOUT_THE_CANDIDATE = re.compile(
+    r"баз\w*\s+знаний|knowledge[\s-]+(?:base\w*|graphs?|management)|(?:user|customer|developer|product|player)\s+experience",
+    re.IGNORECASE)
+
+
+def reads_as_requirement(text: str) -> bool:
+    """Does ``text`` ask something of the candidate: «опыт», «лет», «знание», "years", "required", "must",
+    a plus or a mandatory marker, a degree? PURE."""
+    cleaned = _NOT_ABOUT_THE_CANDIDATE.sub(" ", text or "")
+    return any(rx.search(cleaned) for rx in
+               (_REQUIREMENT_WORDS, _MANDATORY_MARK, _PLUS_MARK, _NOT_MANDATORY, _YEARS_OR_DEGREE))
+
+
+def in_requirements_section(text: str, position: int) -> bool:
+    """Does ``position`` of ``text`` stand under a requirements or a plus heading? PURE."""
+    section = _section_at(find_headings(text), position)
+    return bool(section) and section["kind"] in (REQUIRED, _PLUS)
 
 
 # --- is it stated in the profile? --------------------------------------------

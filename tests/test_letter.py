@@ -158,6 +158,38 @@ def test_a_quote_that_does_not_hold_leaves_the_sentence_out(given, status):
     assert out["warnings"] == [] and len(client.calls) == 1          # no second call over a quote
 
 
+@pytest.mark.parametrize("line", [
+    "Опыт разработки помощников поддержки", "Работа с очередями от 2 лет", "Знание принципов поиска по документам",
+    "Умение настраивать поиск", "Понимание метрик качества ответов", "Помощники поддержки будут плюсом",
+    "Обязательно писать тесты", "Experience building support assistants", "5+ years with retrieval systems",
+    "Strong English communication is required", "You must own the pipeline", "Familiarity with agent frameworks",
+    "Knowledge of vector search", "A degree in computer science", "Nice to have: evaluation pipelines",
+])
+def test_a_line_that_reads_as_a_requirement_is_not_quoted_as_a_task(line):
+    posting = f"Examplesoft.\nЗадачи:\n- {line}\n"
+    assert letter.check_quote(line, posting, PROFILE) == (None, "reads as a requirement")
+    out, client = _compose({**ANSWER, "quote": line}, posting=posting + TASK)
+    assert "Меня заинтересовала" not in out["text"] and "caught my attention" not in out["text"]
+    assert out["quote_status"] == "reads as a requirement" and len(client.calls) == 1
+
+
+@pytest.mark.parametrize("line", [
+    "Настройка поиска по базе знаний", "Наполнение базы знаний для ассистента", "Improve the user experience of our assistant",
+    "Keep the knowledge base search accurate", "Build the knowledge graph for support", "Запуск пилотов для клиентов",
+    "Own the retrieval path end to end", "Разработка полетных сценариев для дронов",
+])
+def test_a_task_with_those_words_inside_a_thing_is_quoted(line):
+    assert letter.check_quote(line, f"Examplesoft.\nЗадачи:\n- {line}", PROFILE) == (line, "used")
+
+
+@pytest.mark.parametrize("heading", ["Требования:", "Будет плюсом:", "Requirements:", "Must-haves:"])
+def test_a_line_under_a_requirements_heading_is_not_a_task(heading):
+    posting = f"Задачи:\n- {TASK}\n{heading}\n- Практическая работа с очередями сообщений"
+    assert letter.check_quote("Практическая работа с очередями сообщений", posting, PROFILE) == \
+        (None, "from a requirements section")
+    assert letter.check_quote(TASK, posting, PROFILE) == (TASK, "used")
+
+
 def test_quote_marks_inside_the_quote_do_not_clash():
     assert letter.task_sentence("Сервис «Помощник» для склада", "ru") == \
         "Меня заинтересовала задача: «Сервис „Помощник“ для склада»."
