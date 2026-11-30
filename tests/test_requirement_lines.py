@@ -200,6 +200,7 @@ def test_the_block_is_written_by_code():
         "Требования из вакансии:",
         "⚠️ Требуют (раздел «Наши пожелания к кандидатам»): «Практический опыт работы с Docker и Kubernetes» — в профиле указано частично.",
         "⚠️ Требуют (раздел «Наши пожелания к кандидатам»): «Высшее техническое образование (предпочтительно МГТУ или ВШЭ)».",
+        "⚠️ Сказано «обязателен» (нашёл код): «Опыт реализации аналогичных проектов обязателен»",
         "➖ Не обязательное (раздел «Будет плюсом»): «Опыт работы с LangGraph и LangChain» — в профиле не указано.",
         "➖ Не обязательное (раздел «Будет плюсом»): «Знание современного C++ и STL» — в профиле не указано.",
         "❔ В тексте не нашёл такой цитаты: «Опыт с Kubernetes в проде» — в профиле не указано.",
@@ -224,6 +225,7 @@ def test_english_posting_english_templates():
               {"quote": "Solid grounding in observability practices", "coverage": "yes", "evidence": "Git"}]
     assert R.build(answer, [FLAT_EN], HANDS)["block"].split("\n") == [
         "Requirements in the posting:",
+        "⚠️ Says “required” (found by code): “Strong English communication is required”",
         "➖ Not mandatory (section “Desired”): “Experience with event-streaming systems” — not stated in the profile.",
         "✅ Stated in the profile: 1 of 2.",
     ]
@@ -231,7 +233,7 @@ def test_english_posting_english_templates():
 
 @pytest.mark.parametrize("junk", [None, 7, "text", [], [None, 1, {}, {"quote": "  "}]])
 def test_nothing_to_show_gives_no_block(junk):
-    assert R.build(junk, [BOARD], HANDS) == {"block": None, "items": [], "skipped": []}
+    assert R.build(junk, ["We build tools for warehouses."], HANDS) == {"block": None, "items": [], "skipped": [], "flagged": []}
 
 
 def test_the_same_requirement_twice_is_one_line():
@@ -505,3 +507,105 @@ def test_the_dashboard_shows_the_block_on_pending_and_decided_cards(conn, fake_f
     assert decided.startswith("Требования из вакансии:") and "Мнение модели" in decided
     assert webapi._build_item_detail(conn, store.get_item(conn, item.id), None, profile=PROFILE).requirements_covered == [
         {"quote": "Опыт коммерческой backend-разработки", "profile_line": "Python and FastAPI services"}]
+
+
+# --- sections close at conditions, hiring steps, the form and the company --------
+
+@pytest.mark.parametrize("closer", [
+    "Условия $9 000 в месяц", "Compensation €5 000 monthly", "Этапы найма: два созвона", "Этапы отбора\nдва созвона",
+    "Our Hiring Process We keep it short", "Recruitment process: two calls", "Как откликнуться Имя и фамилия",
+    "Форма отклика\nИмя", "Частые вопросы Сколько платите?", "О нас: небольшая команда", "About the company: tools",
+    "Who we are: a small team",
+])
+def test_a_requirements_section_ends_at(closer):
+    text = f"Требования:\n- Опыт разработки сервисов на Python\n\n{closer}\n- Работа в дружной команде".replace("\\\n", "\n")
+    assert R.in_requirements_section(text, text.index("Опыт разработки"))
+    assert not R.in_requirements_section(text, text.index("Работа в дружной"))
+
+
+@pytest.mark.parametrize("flat", [
+    "Кто нам подходит Вы запускали живые системы. Вы любите темп. Условия $9 000 в месяц плюс опционы",
+    "Требования: опыт разработки сервисов Условия $9 000 в месяц плюс опционы",
+    "Требования: опыт разработки сервисов Условия от 200 000 ₽ на руки",
+])
+def test_a_heading_before_money_in_flat_text(flat):
+    assert not R.in_requirements_section(flat, flat.index("в месяц") if "в месяц" in flat else flat.index("на руки"))
+
+
+@pytest.mark.parametrize("sentence", [
+    "Условия труда обсуждаются на встрече", "Our hiring process is described by the team", "We tell candidates who we are",
+])
+def test_a_word_inside_a_sentence_is_still_not_a_heading(sentence):
+    assert R.find_headings(f"Мы пишем: {sentence}.") == []
+
+
+# --- the safety net ----------------------------------------------------------
+
+def _flagged(text, quotes=()):
+    return [f["word"].lower() for f in R.insisting_sentences([text], list(quotes))]
+
+
+@pytest.mark.parametrize("sentence, word", [
+    ("Night shifts are a non-negotiable condition.", "non-negotiable"),
+    ("Occasional weekend work may be required.", "required"),
+    ("You must overlap with our hours.", "must"),
+    ("Обязательно приложите ссылку на репозиторий.", "обязательно"),
+    ("Опыт дежурств обязателен для этой роли.", "обязателен"),
+    ("Обязательное условие: гражданство страны проекта.", "обязательное"),
+])
+def test_an_insisting_sentence_nobody_quoted_is_flagged(sentence, word):
+    assert _flagged(f"We build tools. {sentence} We are friendly.") == [word]
+
+
+@pytest.mark.parametrize("sentence", [
+    "No degree is required for this role.", "A degree is not required here.", "This is not a must for us.",
+    "Профильное образование не обязательно для кандидата.", "Опыт управления необязателен для кандидата.",
+    "Fields marked with a star are required.", "JavaScript is required to view this page.", "Please see required fields below.",
+    "Долговые обязательства компании описаны отдельно.", "Must-haves for the role", "Required.",
+])
+def test_what_is_not_flagged(sentence):
+    assert _flagged(f"We build tools. {sentence} We are friendly.") == []
+
+
+@pytest.mark.parametrize("quote, flagged", [
+    ("You must overlap with our hours", []),                       # the whole sentence
+    ("must overlap", []),                                          # the word itself
+    ("overlap with our hours every single working day", []),        # most of the sentence
+    ("our hours", ["must"]),                                       # a corner of it
+])
+def test_a_quote_covers_a_sentence_by_its_word_or_its_bulk(quote, flagged):
+    assert _flagged("You must overlap with our hours every single working day.", [quote]) == flagged
+
+
+def test_the_flagged_line_is_written_by_code_and_says_nothing_about_the_profile():
+    text = "Требования:\n- Опыт разработки сервисов\n\nЭтапы найма\nНочные дежурства обязательны для всех."
+    out = R.build([{"quote": "Опыт разработки сервисов", "coverage": "no", "evidence": ""}], [text], HANDS)
+    line = next(l for l in out["block"].split("\n") if "нашёл код" in l)
+    assert line == "⚠️ Сказано «обязательны» (нашёл код): «Ночные дежурства обязательны для всех»"
+    assert [f["word"] for f in out["flagged"]] == ["обязательны"]
+
+
+def test_an_empty_answer_still_shows_what_the_posting_insists_on():
+    out = R.build([], ["We build tools. You must overlap with our hours."], HANDS)
+    assert out["block"].split("\n")[1:] == ["⚠️ Says “must” (found by code): “You must overlap with our hours”"]
+
+
+def test_a_quote_left_out_as_a_duty_does_not_cover_the_sentence():
+    duty = "Keep the on-call rota of the warehouse platform and the weekly report for all of its owners"
+    text = (f"Responsibilities:\n- {duty}, and just like every other engineer who has ever joined this team, you must write postmortems"
+            "\n\nRequirements:\n- Python services in production")
+    out = R.build([{"quote": duty, "coverage": "no", "evidence": ""}], [text], HANDS)
+    assert [i["quote"] for i in out["skipped"]] == [duty] and [f["word"] for f in out["flagged"]] == ["must"]
+
+
+def test_a_long_sentence_is_cut_in_front_of_the_word():
+    sentence = "Our team " + "keeps shipping useful things " * 12 + "and night duty is required from everyone here"
+    out = R.build([], [sentence + "."], HANDS)
+    line = out["block"].split("\n")[1]
+    assert "night duty is required" in line and line.count("…") >= 1 and len(line) < 230
+
+
+def test_flagged_lines_are_never_hidden():
+    text = " ".join(f"You must handle duty number {i} every week." for i in range(25))
+    out = R.build([], [text], HANDS)
+    assert sum(l.startswith("⚠️") for l in out["block"].split("\n")) == 25 and len(out["block"]) <= R.HARD_BLOCK_CHARS
