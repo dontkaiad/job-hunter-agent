@@ -315,6 +315,20 @@ def _bare(sentence: str) -> str:
     return re.sub(r"^[\s✅⚠️➖❔•\-—]+", "", sentence)
 
 
+def clip(text: str, limit: int) -> str:
+    """``text`` within ``limit`` characters, cut at the end of a sentence or a clause when one stands in the
+    second half, else between words, never inside one; a cut text ends with «…». PURE."""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    window = text[:limit]                    # one more than fits before «…», to see where the last word ends
+    for marks in (r"[.!?](?=\s)", r"[;:,)](?=\s)|\s[—–-](?=\s)", r"\s"):
+        ends = [m.end() for m in re.finditer(marks, window) if m.end() <= limit - 1 + (marks == r"\s")]
+        if ends and (marks == r"\s" or ends[-1] >= limit // 2):
+            return window[:ends[-1]].rstrip(" .,;:—–-(") + "…"
+    return "…"                               # one unbroken word longer than the limit: nothing whole to show
+
+
 def verdict_line(score: int, lang: str = "ru") -> str:
     """The first line of the card text, written by code from the score alone. PURE."""
     words = _WORDS.get(lang, _WORDS["ru"])["verdict"]
@@ -343,7 +357,7 @@ def compose(score: int, fit_stack: Any, fit_duties: Any, gaps: Any, texts: Seque
     for field, value in (("fit_stack", fit_stack), ("fit_duties", fit_duties)):
         sentence = value.strip() if isinstance(value, str) else ""
         if sentence and keep(field, sentence):
-            fits.append(_bare(sentence)[:MAX_FIT_SHOWN])
+            fits.append(clip(_bare(sentence), MAX_FIT_SHOWN))
 
     classified: List[Dict[str, Any]] = []
     for g in gaps if isinstance(gaps, list) else []:
@@ -356,9 +370,7 @@ def compose(score: int, fit_stack: Any, fit_duties: Any, gaps: Any, texts: Seque
         classified.append(item)
 
     def line(item: Dict[str, Any], with_note: bool) -> str:
-        quote = item["quote"].strip(" .;:")
-        if len(quote) > MAX_QUOTE_SHOWN:
-            quote = quote[:MAX_QUOTE_SHOWN].rsplit(" ", 1)[0] + "…"
+        quote = clip(item["quote"].strip(" .;:"), MAX_QUOTE_SHOWN)
         if item["found"]:
             template = words[(item["severity"], item["source"])]
         else:

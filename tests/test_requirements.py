@@ -300,6 +300,44 @@ def test_junk_parts_do_not_crash(junk):
     assert out["reasoning"] == "Умеренный фит по роли — 50/100" and out["gaps"] == []
 
 
+# --- cutting a long sentence ---------------------------------------------------
+
+def _words_are_whole(source: str, clipped: str) -> bool:
+    body = clipped.rstrip("…")
+    rest = source[len(body):]
+    return source.startswith(body) and (not rest or not rest[0].isalnum())
+
+
+def test_a_short_text_is_left_alone():
+    assert R.clip("  Стек совпадает.  ", 300) == "Стек совпадает."
+
+
+@pytest.mark.parametrize("limit", range(20, 140, 7))
+@pytest.mark.parametrize("text", [
+    "Стек совпадает: Python, FastAPI, PostgreSQL, Redis, Docker, LangGraph и локальные модели; всё это есть в проектах "
+    "кандидата. Дополнительно есть мониторинг и структурированное логирование для клиентских систем.",
+    "The role demands end-to-end ownership of AI features from model integration through production deployment, "
+    "frontend, evaluation and monitoring (the full-stack requirement is explicit) and knowledge sharing.",
+])
+def test_a_cut_never_falls_inside_a_word(text, limit):
+    out = R.clip(text, limit)
+    assert len(out) <= limit
+    if len(text) > limit:
+        assert out.endswith("…") and _words_are_whole(text, out) and not out.endswith((" …", ",…", ";…", ".…"))
+
+
+def test_a_sentence_end_is_preferred_to_a_word_end():
+    text = "Стек совпадает по всем пунктам. Дополнительно есть очень длинное продолжение про всё остальное."
+    assert R.clip(text, 50) == "Стек совпадает по всем пунктам…"
+
+
+def test_a_long_fit_sentence_is_shown_cut_at_a_boundary():
+    sentence = "Стек совпадает: " + "Python, FastAPI, PostgreSQL, " * 20 + "всё есть."
+    out = R.compose(60, sentence, "", [], ["Требования:\n- Python"])
+    line = out["reasoning"].split("\n")[1]
+    assert line.endswith("…") and len(line) <= R.MAX_FIT_SHOWN + 2 and _words_are_whole("✅ " + sentence, line)
+
+
 # --- scoring ------------------------------------------------------------------
 
 class PartsLLM:
