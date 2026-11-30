@@ -11,7 +11,8 @@ Verdicts: ELIGIBLE, INELIGIBLE, UNKNOWN. UNKNOWN is never a reject: the card is 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 ELIGIBLE = "ELIGIBLE"
@@ -37,6 +38,9 @@ class HomeMarket:
 
     names: Tuple[str, ...] = ()
     office_cities: Tuple[str, ...] = ()
+    # How «outside <this country>» spells it (every grammatical case and abbreviation postings use):
+    # excludes_home_country. Empty = such wording is never matched for this market.
+    excluded_as: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,7 +66,8 @@ def parse_eligibility(data: Optional[Mapping[str, Any]]) -> Eligibility:
         if isinstance(m, Mapping):
             names = _lower_tuple(m.get("names"))
             if names:
-                markets.append(HomeMarket(names=names, office_cities=_lower_tuple(m.get("office_cities"))))
+                markets.append(HomeMarket(names=names, office_cities=_lower_tuple(m.get("office_cities")),
+                                          excluded_as=_lower_tuple(m.get("excluded_as"))))
     return Eligibility(home_markets=tuple(markets))
 
 
@@ -133,6 +138,63 @@ def parse_facts(data: Optional[Mapping[str, Any]]) -> GeoFacts:
         relocation_restriction=(_opt_str(d.get("relocation_restriction"))
                                 if _opt_str(d.get("relocation_restriction")) in RELOCATION_LIMITS else None),
     )
+
+
+# --- code checks over the posting text ----------------------------------------
+# Two things the facts alone get wrong, checked against the text itself.
+
+# A word about relocation or visa help. Without one the model's «offered» is not believed (it has
+# read «work from any country for 3 months» and «work from our offices» as relocation).
+_RELOCATION_WORDS_RE = re.compile(
+    r"relocat\w*|\brelo\b|\bvisas?\b|sponsor\w*|work[\s-]+permit|blue[\s-]+card|\bh-?1b\b|релок\w*|релоц\w*|"
+    r"переезд\w*|переезж\w*|переех\w*|(?<!\w)виз(?:а|ы|у|е|ой|ам|ами|ах)?(?!\w)|визов\w*|разрешени\w+\s+на\s+работу",
+    re.I,
+)
+
+# «Outside <home country>» as a statement about where the CANDIDATE may be. The bare phrase is not
+# enough: postings also say it about clients, markets, a link that opens only abroad, or in adverts. So a
+# word about the candidate's location has to come right before it, with nothing but punctuation and
+# location words in between (no sentence end, no other subject). The spellings of the country come from
+# the private profile (``excluded_as``); this module names none.
+_LOCATION_CUE = (
+    r"(?<!\w)(?:удал[её]н\w*|remote(?:ly)?|локаци\w*|location|формат|нахожден\w*|находи\w*|находящ\w*|"
+    r"прожива\w*|located|based|candidates?|applicants?|кандидат\w*|строго|любая\s+страна|"
+    r"любой\s+точки\s+мира|по\s+миру|anywhere|worldwide)(?!\w)"
+)
+_LOCATION_FILLER = (
+    r"(?:[^\w.;!?]+|(?:по|миру|мира|из|в|любой|любая|точки|страна|работа|работать|полностью|только|строго|"
+    r"global|globally|worldwide|anywhere|europe|eu|emea|must|should|be|physically|currently|located|based)(?!\w))*"
+)
+_OUTSIDE = r"(?<!\w)(?:вне|кроме|за\s+пределами|outside(?:\s+of)?|excluding|except(?:\s+for)?|not)\s+(?:the\s+)?"
+
+EXCLUDED_REASON = "the posting excludes candidates from the home country"
+
+
+def mentions_relocation(text: Optional[str]) -> bool:
+    return bool(_RELOCATION_WORDS_RE.search(text or ""))
+
+
+def confirm_relocation(facts: GeoFacts, text: Optional[str]) -> GeoFacts:
+    """The facts with a relocation / visa «offered» removed when the text has no word about it. PURE.
+    A denial is left as it is."""
+    if mentions_relocation(text):
+        return facts
+    return replace(
+        facts,
+        relocation_offered=None if facts.relocation_offered is True else facts.relocation_offered,
+        visa_sponsorship=None if facts.visa_sponsorship == "offered" else facts.visa_sponsorship,
+    )
+
+
+def excludes_home_country(text: Optional[str], elig: Optional[Eligibility]) -> bool:
+    """Does the posting refuse candidates who are in a home country? Asked for every home market that
+    lists ``excluded_as`` spellings; a market without them is never matched. PURE."""
+    spellings = [s for m in getattr(elig, "home_markets", ()) or () for s in m.excluded_as]
+    if not spellings:
+        return False
+    country = "|".join(r"\s+".join(map(re.escape, s.split())) for s in sorted(spellings, key=len, reverse=True))
+    pattern = _LOCATION_CUE + _LOCATION_FILLER + _OUTSIDE + r"(?:" + country + r")(?!\w)"
+    return bool(re.search(pattern, text or "", re.I))
 
 
 # --- the decision -----------------------------------------------------------------

@@ -63,6 +63,9 @@ class Config:
     # SALARY_GUARD_ENABLED=1 (or true/yes/on) turns it on, so a lost .env line cannot switch it on silently.
     # Off skips ONLY the reject: salary_floor_eur and the prompts that quote it are untouched.
     salary_guard: bool = False
+    # Old residency hard reject (scoring.remote_restriction_reject). OFF by default: only an explicit
+    # RESIDENCY_GUARD_ENABLED=1 turns it on.
+    residency_guard: bool = False
     # Токен для своего MCP-сервера (Claude): только GET /api/mcp/*. Пусто или короче 32 → выключено.
     mcp_read_token: str = ""
 
@@ -307,6 +310,7 @@ def load_config(env: Optional[dict] = None) -> Config:
         score_prompt_version=score_prompt_version,
         geo_guard=(get("GEO_GUARD") or "1").lower() not in ("0", "false", "no", "off"),
         salary_guard=(get("SALARY_GUARD_ENABLED") or "0").lower() in ("1", "true", "yes", "on"),
+        residency_guard=(get("RESIDENCY_GUARD_ENABLED") or "0").lower() in ("1", "true", "yes", "on"),
         mcp_read_token=(get("MCP_READ_TOKEN") or "").strip(),
         ingest_mode=(get("INGEST_MODE") or "web").lower(),
         telegram_api_id=_int_or_none(get("TELEGRAM_API_ID")),

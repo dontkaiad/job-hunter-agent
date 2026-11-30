@@ -155,6 +155,9 @@ class Deps:
     # Hard salary-floor reject (scoring.salary_guard_reject). OFF by default, like Config.salary_guard;
     # build_deps passes cfg.salary_guard (env SALARY_GUARD_ENABLED=1 turns it on). Off skips only the reject.
     salary_guard: bool = False
+    # Old hard reject of remote posts with a residency restriction (scoring.remote_restriction_reject).
+    # OFF by default, like Config.residency_guard; build_deps passes cfg.residency_guard.
+    residency_guard: bool = False
     # Candidate profile (loaded from config/profile.*.yaml). Drives the rubric
     # profile block, the draft gender/honesty/signature, and the salary floor.
     # Defaults to the GENERIC example profile so deterministic-only / test runs
@@ -808,13 +811,20 @@ def _geo_check(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> Optional
         return item.geo_reason if item.geo_verdict == geo.INELIGIBLE.lower() else None
     stats = deps.score_stats
     stats.geo_checked += 1
+    text = f"{item.raw_text or ''}\n{item.fetched_text or ''}"
+    if geo.excludes_home_country(text, elig):       # stated outright: no model call needed
+        store.set_geo(conn, item.id, geo.INELIGIBLE.lower(), geo.EXCLUDED_REASON, None)
+        stats.geo_cut += 1
+        print(f"[geo] id={item.id} cut: {geo.EXCLUDED_REASON}", flush=True)
+        return geo.EXCLUDED_REASON
     try:
         facts = geo.llm_geo_facts(deps.llm_client, item.raw_text or "", item.fetched_text, model=deps.cheap_model)
     except Exception as exc:  # noqa: BLE001 - a status check must never cut or crash on an error
         stats.geo_failed += 1
         print(f"[geo] id={item.id} facts failed, surfaced unchecked: {exc!r}", flush=True)
         return None
-    verdict, reason = geo.decide(facts, elig)
+    # The stored facts stay as the model gave them; the decision believes relocation only with a word for it.
+    verdict, reason = geo.decide(geo.confirm_relocation(facts, text), elig)
     store.set_geo(conn, item.id, verdict.lower(), reason, json.dumps(facts.to_dict(), ensure_ascii=False))
     if verdict == geo.INELIGIBLE:
         stats.geo_cut += 1
@@ -920,7 +930,9 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
             extra={"remote": extracted.remote, "relocation": extracted.relocation},
         )
 
-    if scoring.remote_restriction_reject(
+    # Off by default: the geo guard and the verdict's soft geo flag do this job (the old rule could not
+    # tell «only from Russia» from «only from the US»). RESIDENCY_GUARD_ENABLED=1 turns it back on.
+    if deps is not None and deps.residency_guard and scoring.remote_restriction_reject(
         extracted.remote, extracted.relocation, extracted.remote_location_restricted
     ):
         store.update_state(

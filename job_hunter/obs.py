@@ -233,11 +233,18 @@ def install_all(loop: asyncio.AbstractEventLoop) -> None:
 # overwritten without `eligibility` looked like a working system). Each feature declares here what it
 # needs; a new key that a feature depends on belongs in this table.
 
+def _home_markets(profile) -> tuple:
+    return tuple(getattr(getattr(profile, "eligibility", None), "home_markets", None) or ())
+
+
 # (feature, is it enabled for these deps, ((profile key, does the profile give it a usable value), ...))
 PROFILE_REQUIREMENTS = (
     ("geo", lambda deps: bool(getattr(deps, "geo_guard", False)), (
         ("eligibility.home_markets",
          lambda p: bool(getattr(getattr(p, "eligibility", None), "home_markets", None))),
+        # without it the «outside <home country>» rule is off; reported only once there are markets
+        ("eligibility.home_markets.excluded_as",
+         lambda p: not _home_markets(p) or any(m.excluded_as for m in _home_markets(p))),
     )),
     ("verdict", lambda deps: True, (        # the apply verdict has no switch
         ("salary_floor_rub", lambda p: bool(getattr(p, "salary_floor_rub", None))),

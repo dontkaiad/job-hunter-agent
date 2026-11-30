@@ -18,7 +18,8 @@ from job_hunter.pipeline import Deps
 from job_hunter.profile import example_profile, parse_profile
 
 FULL = {
-    "eligibility": {"home_markets": [{"names": ["freedonia"], "office_cities": ["fredville"]}]},
+    "eligibility": {"home_markets": [{"names": ["freedonia"], "office_cities": ["fredville"],
+                                      "excluded_as": ["freedonia"]}]},
     "salary_floor_rub": 100000,
     "years_experience": {"it": 3, "ai": 1},
 }
@@ -84,6 +85,12 @@ def test_each_key_is_reported_alone(caplog, alerts, key, expected):
 ])
 def test_unusable_values_count_as_missing(caplog, alerts, data, expected):
     assert _check(caplog, _deps(data)) == expected
+
+
+def test_home_markets_without_exclusion_spellings_are_reported(caplog, alerts):
+    data = {**FULL, "eligibility": {"home_markets": [{"names": ["freedonia"]}]}}
+    assert _check(caplog, _deps(data)) == {"geo": ["eligibility.home_markets.excluded_as"]}
+    assert "excluded_as" in alerts[0][2]
 
 
 def test_zero_years_of_ai_experience_is_a_value(caplog, alerts):

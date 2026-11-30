@@ -91,10 +91,13 @@ years_experience: {it: 3, ai: 1}
 # Uncomment in profile.local.yaml and fill in your own; the places below are fictional.
 #   names         lower-case spellings of the country, as a posting may write it (all languages you meet)
 #   office_cities the only cities there where an office / hybrid role is acceptable
+#   excluded_as   how «outside <country>» spells it (every case and abbreviation): a posting that
+#                 refuses candidates there («remote, outside ...») is cut without asking the model
 # eligibility:
 #   home_markets:
 #     - names: ["freedonia", "фридония"]
 #       office_cities: ["fredville", "фредвиль"]
+#       excluded_as: ["freedonia", "фридонии"]
 
 # Draft signature appended verbatim to every generated отклик.
 draft_signature:
