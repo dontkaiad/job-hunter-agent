@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Iterable, List, Optional, Sequence
 
-from . import geo, repeats, scoring
+from . import geo, repeats, requirements, scoring
 from .schema_extract import ExtractResult
 from .states import BACKLOG, SURFACED
 
@@ -62,12 +62,15 @@ def evaluate(item_id: int, extracted: ExtractResult, extract_mode: Optional[str]
     return Verdict(result, reason, flags)
 
 
-def compose_reasoning(v: Verdict, llm_reasoning: Optional[str], highlight: Optional[str]) -> str:
-    """«Обоснование» as shown: the code's verdict line, the model's text as stored, for a «yes» the
+def compose_reasoning(v: Verdict, llm_reasoning: Optional[str], highlight: Optional[str],
+                      requirement_block: Optional[str] = None, card_limit: Optional[int] = None) -> str:
+    """«Обоснование» as shown: the code's verdict line, the code's requirement block when there is one,
+    the model's text as stored (under its own «opinion» heading below the block), for a «yes» the
     thing to emphasise, then the flag texts. PURE; the stored text is not changed."""
     lines = [v.headline]
-    if llm_reasoning:
-        lines.append(llm_reasoning)
+    body = requirements.with_opinion(requirement_block, llm_reasoning, card_limit)
+    if body:
+        lines.append(body)
     if highlight and v.verdict == scoring.VERDICT_YES:
         lines.append(f"✅ Что подчеркнуть: {highlight}")
     lines += [("ℹ️ " if f.kind == scoring.FLAG_BADGE else "⚠️ ") + f.text for f in v.flags]

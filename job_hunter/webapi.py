@@ -65,7 +65,8 @@ from . import vacancy_fetch
 from . import verdict as verdict_mod
 from .clock import now_utc
 from .config import Config, load_config
-from .pipeline import HIGHLIGHT_KEY, REASONING_KEY, Deps
+from . import requirements
+from .pipeline import HIGHLIGHT_KEY, REASONING_KEY, REQUIREMENT_ITEMS_KEY, REQUIREMENTS_KEY, Deps
 from .profile import Profile, load_profile
 from .schema_extract import ExtractResult, from_dict
 from .states import (
@@ -154,6 +155,7 @@ class ItemDetail(BaseModel):
     benefits: List[str] = []
     # Reserved extracted_json keys (tolerated missing on old rows).
     reasoning: Optional[str] = None  # «Обоснование»
+    requirements_covered: List[dict] = []   # [{quote, profile_line}] behind «Указано в профиле: N из M»
     draft: Optional[str] = None
     draft_warning: List[str] = []           # what to check before sending (kept out of the copied text)
     research: Optional[object] = None  # dict | str | None
@@ -539,6 +541,8 @@ def _build_item_detail(
     ex, data = _parse_extracted(item.extracted_json)
 
     reasoning = data.get(REASONING_KEY)
+    block = data.get(REQUIREMENTS_KEY)
+    block = block if isinstance(block, str) else None
     v = None
     if item.state in verdict_mod.PENDING_STATES:
         now = now_utc()
@@ -546,7 +550,9 @@ def _build_item_detail(
                         (config or get_config()).surface_threshold)
         # «Обоснование»: the code's verdict line first, the stored model text, then the flags.
         reasoning = verdict_mod.compose_reasoning(
-            v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY))
+            v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY), block)
+    elif block:
+        reasoning = requirements.with_opinion(block, reasoning if isinstance(reasoning, str) else None)
     draft = data.get("draft")
     draft_warning = data.get("draft_warning")
     research = data.get("research")
@@ -588,6 +594,7 @@ def _build_item_detail(
         reasons=ex.reasons,
         benefits=ex.benefits,
         reasoning=reasoning if isinstance(reasoning, str) else None,
+        requirements_covered=requirements.covered_pairs(data.get(REQUIREMENT_ITEMS_KEY)),
         draft=draft if isinstance(draft, str) else None,
         draft_warning=draft_warning if isinstance(draft_warning, list) else [],
         research=research,

@@ -170,6 +170,7 @@ export default function DetailPanel({ itemId, onClose, onUpdated }) {
 
           {/* Обоснование — перед текстом вакансии, свёрнуто */}
           <TextBlock label="Обоснование" value={detail.reasoning} collapsible />
+          <CoveredRequirements pairs={detail.requirements_covered} />
 
           <VacancyText text={detail.raw_text} />
 
@@ -344,6 +345,26 @@ function TextBlock({ label, value, copyable = false, collapsible = false }) {
       </h4>
       <pre className="text-block">{value}</pre>
     </div>
+  );
+}
+
+// What backs «Указано в профиле: N из M»: each covered requirement with the profile line the model
+// cited, folded, so a wrong pairing can be seen.
+export function CoveredRequirements({ pairs }) {
+  if (!pairs || pairs.length === 0) return null;
+  return (
+    <details className="vacancy">
+      <summary className="vacancy-summary">
+        Указано в профиле: что чем подтверждено ({pairs.length})
+      </summary>
+      <ul className="text-block vacancy-text" style={{ marginTop: 0 }}>
+        {pairs.map((p, i) => (
+          <li key={i}>
+            «{p.quote}» → {p.profile_line}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

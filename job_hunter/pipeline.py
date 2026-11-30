@@ -23,14 +23,14 @@ import psycopg
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import agents, geo, letter, scoring, store, vacancy_fetch, vacancy_url
+from . import agents, geo, letter, requirements, scoring, store, vacancy_fetch, vacancy_url
 from . import verdict as verdict_mod
 from .extract import extract as heuristic_extract
 from .clock import now_utc
 from .extract import reconcile as reconcile_extract
 from .fx import FxRates
 from .llm import (
-    CHEAP_MODEL, JUDGE_MODEL, InsufficientContent, LLMClient, llm_extract, llm_highlight, llm_score,
+    CHEAP_MODEL, JUDGE_MODEL, InsufficientContent, LLMClient, llm_extract, llm_highlight, llm_requirements, llm_score,
 )
 from .profile import Profile, example_profile
 from .schema_extract import ExtractResult, from_dict, serialize, with_requirements_from
@@ -200,6 +200,7 @@ class Deps:
     # One cheap call for the «Что подчеркнуть» line of a card whose apply verdict is «yes», when it is
     # surfaced. Off in a bare Deps(); build_deps turns it on. The verdict itself never calls a model.
     verdict_highlight: bool = False
+    requirement_lines: bool = False     # the quoted requirement block of a surfaced card (one cheap call)
     letter_style: bool = False          # the results-first cover letter (letter.py), when the profile has it
 
 
@@ -414,6 +415,8 @@ def _do_extract(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> Advance
 # surface shown on the card). Stored alongside the §4 schema fields.
 REASONING_KEY = "Обоснование"
 HIGHLIGHT_KEY = "highlight"     # the «Что подчеркнуть» line of a «yes» (see _with_highlight)
+REQUIREMENTS_KEY = "requirement_block"          # shown above the model's «Обоснование»
+REQUIREMENT_ITEMS_KEY = "requirement_items"     # every quoted requirement with what code made of it
 
 
 def _store_reasoning(extracted_json: str, reasoning: str) -> str:
@@ -858,6 +861,29 @@ def _with_highlight(conn: psycopg.Connection, item: WorkItem, deps: Deps,
         return None
 
 
+def _with_requirements(item: WorkItem, deps: Deps, blob: str) -> Optional[str]:
+    """``blob`` with the requirement block added, for a card about to be surfaced. None = leave it.
+    Best effort: it never changes the score, never parks and never blocks surfacing."""
+    if deps is None or not deps.requirement_lines or deps.llm_client is None or deps.profile is None:
+        return None
+    try:
+        answer = llm_requirements(deps.llm_client, item.raw_text or "", item.fetched_text, deps.profile,
+                                  model=deps.cheap_model)
+        out = requirements.build(answer, (item.raw_text, item.fetched_text), deps.profile.hands_on,
+                                 deps.profile.in_development)
+        if not out["block"]:
+            return None
+        claimed = [i for i in out["items"] if i["model_coverage"] in ("yes", "partial")]
+        print(f"[requirements] id={item.id} items={len(out['items'])} skipped_not_requirements={len(out['skipped'])} "
+              f"quotes_not_found={sum(not i['found'] for i in out['items'])} "
+              f"evidence_not_in_profile={sum(not i['evidence_found'] for i in claimed)}", flush=True)
+        blob = agents.merge_aux(blob, REQUIREMENT_ITEMS_KEY, out["items"])
+        return agents.merge_aux(blob, REQUIREMENTS_KEY, out["block"])
+    except Exception as exc:  # noqa: BLE001 - an extra block is never worth a lost card
+        print(f"[requirements] id={item.id} failed (surfaced without the block): {type(exc).__name__}", flush=True)
+        return None
+
+
 def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceResult:
     """T3/T4: scored -> rejected | surfaced.
 
@@ -963,11 +989,13 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
                 "moved", item.id, item.state, REJECTED, "T3", "geo cut",
                 extra={"score": scoring.clamp_score(score), "geo_reason": cut},
             )
+        blob = _with_highlight(conn, item, deps, extracted)
+        blob = _with_requirements(item, deps, blob or item.extracted_json) or blob
         store.update_state(
             conn, item.id, SURFACED,
             from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
             reason=f"score {scoring.clamp_score(score)} >= T",
-            extracted_json=_with_highlight(conn, item, deps, extracted),
+            extracted_json=blob,
         )
         return AdvanceResult(
             "moved", item.id, item.state, SURFACED, "T4", "above threshold",
