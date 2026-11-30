@@ -16,7 +16,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 SYNTHETIC = ROOT / "evals" / "synthetic"
@@ -34,6 +34,14 @@ def spread(values: List[float]) -> Dict[str, Any]:
     if not nums:
         return {"min": None, "max": None, "range": None, "runs": len(values)}
     return {"min": min(nums), "max": max(nums), "range": max(nums) - min(nums), "runs": len(values)}
+
+
+def anonymize_hosts(by_host: Dict[str, Dict[str, int]]) -> Tuple[Dict[str, Dict[str, int]], Dict[str, str]]:
+    """({"host_N": counts}, {"host_N": real host}). The repository is public and a host can name an
+    employer, so only the first part is ever saved. The numbering follows the counts, not the names."""
+    ordered = sorted(by_host.items(), key=lambda kv: (-sum(kv[1].values()), sorted(kv[1].items())))
+    labels = ["host_%d" % i for i in range(1, len(ordered) + 1)]
+    return ({n: dict(c) for n, (_, c) in zip(labels, ordered)}, {n: h for n, (h, _) in zip(labels, ordered)})
 
 
 def report(title: str, data: Dict[str, Any]) -> None:

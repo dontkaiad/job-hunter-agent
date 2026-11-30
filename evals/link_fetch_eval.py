@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 
 from evals.common import (
     SYNTHETIC, add_budget_args, est_score_call_usd, gate, host_of, load_json, make_client,
-    print_usage_summary, report, save_result,
+    anonymize_hosts, print_usage_summary, report, save_result,
 )
 
 
@@ -121,13 +121,16 @@ def run_live(ids: Optional[List[int]], max_usd: float, confirm: bool) -> Dict[st
             time.sleep(1.0)
         by_host[res.host or host_of(r["source_link"])][label] += 1
     print_usage_summary(client.meter)
+    hosts, real = anonymize_hosts(by_host)
+    # for the person running it; the saved result holds host_N only
+    print("hosts (not saved): " + ", ".join(f"{n}={h}" for n, h in real.items()))
     return {
         "candidates": len(rows),
         "fetch_status": dict(status_counts),
         "distinct_pages": len(page_hashes),
         "pages_seen_more_than_once": sum(1 for n in page_hashes.values() if n > 1),
         "score_buckets": dict(buckets),
-        "by_host": {h: dict(c) for h, c in sorted(by_host.items())},
+        "by_host": hosts,
         "cost": client.meter.report(),
     }
 

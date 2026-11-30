@@ -116,8 +116,8 @@ The "next data to read" turned out to contain real misses. Read-only on producti
   `agent(s)` (11 of the 17, mostly "agents in production" in hn_hiring), `claude` (5), the Russian
   `ИИ` (2), `openai`, `llm(s)`, `transformers` were not in the list; and the **500-character
   window**, since hn_hiring posts open with a long company header and the first list word sits at
-  556-1824 characters in 7 of the 17 (5 of them within 1500). By source: hn_hiring 8, @neurodromo 4, @job_python 2,
-  jobicy, @remote_ai_jobs, @evacuatejobs 1 each.
+  556-1824 characters in 7 of the 17 (5 of them within 1500). By source: hn_hiring 8, channel_1 4, channel_2 2,
+  jobicy, channel_3, channel_4 1 each (Telegram channel names are replaced: the repository is public).
 - **Variants on the 432 topic-gated cards of the last 8 days** (the old filter drops every one of
   them, so "extra" = cards that would now go to the model). The added weekly cost is the LLM
   extract only (about $0.003 per card; Haiku scoring of topic-gated cards is already paid today):

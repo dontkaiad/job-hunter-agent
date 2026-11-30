@@ -236,6 +236,9 @@ data/
 # trailing * also covers copies left beside them (*.local.yaml.bak…).
 config/*.local.yaml*
 
+# Real posting texts, companies and channel names for local evals (see CLAUDE.md).
+*.local.json
+
 # Dumps and copies do not belong in the checkout (they go to ~/backups/jha/).
 backups/
 

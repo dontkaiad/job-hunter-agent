@@ -10,19 +10,19 @@ from job_hunter.pipeline import Deps
 from job_hunter.vacancy_url import canonical_url, primary_url_key
 
 LONG = "We build LLM products and need an engineer to own prompts, RAG and evals. " * 8
-BASE = "https://teletype.in/@remote_ai_jobs/AbCdEf123"
+BASE = "https://teletype.in/@example_jobs/AbCdEf123"
 
 
 # --- canonical_url ----------------------------------------------------------
 
 @pytest.mark.parametrize("a,b", [
     (BASE, BASE + "/"),
-    (BASE, "https://TeleType.IN/@remote_ai_jobs/AbCdEf123"),
-    (BASE, "http://www.teletype.in/@remote_ai_jobs/AbCdEf123"),
+    (BASE, "https://TeleType.IN/@example_jobs/AbCdEf123"),
+    (BASE, "http://www.teletype.in/@example_jobs/AbCdEf123"),
     (BASE, BASE + "?utm_source=tg&utm_medium=post&utm_campaign=x"),
     (BASE, BASE + "#comments"),
     (BASE, BASE + "?fbclid=abc&gclid=def&yclid=1&ref=tg&ref_src=x&mc_cid=1&mc_eid=2&igshid=3"),
-    (BASE, "https://teletype.in:443/@remote_ai_jobs/AbCdEf123"),
+    (BASE, "https://teletype.in:443/@example_jobs/AbCdEf123"),
     ("https://x.io/job?id=7&lang=en", "https://x.io/job?lang=en&id=7&utm_source=a"),
 ])
 def test_same_vacancy_same_key(a, b):
@@ -30,7 +30,7 @@ def test_same_vacancy_same_key(a, b):
 
 
 @pytest.mark.parametrize("a,b", [
-    (BASE, "https://teletype.in/@remote_ai_jobs/abcdef123"),      # path is case-sensitive
+    (BASE, "https://teletype.in/@example_jobs/abcdef123"),      # path is case-sensitive
     ("https://x.io/job?id=1", "https://x.io/job?id=2"),            # meaningful query differs
     (BASE, "https://teletype.in/@other/AbCdEf123"),
     ("https://a.example/job/1", "https://b.example/job/1"),
@@ -101,9 +101,9 @@ def _fetch_counter(final_url=None):
 def test_one_teletype_page_in_three_channels_keeps_only_the_first(conn, fake_fx):
     fetch, llm = _fetch_counter(), ToolLLM(SCORE(30))
     deps = _deps(llm, fake_fx, fetch)
-    a = _post(conn, deps, f"Remote AI Job\n{BASE}", "@Relocats", "1")
-    b = _post(conn, deps, f"Relocation job\nhttps://TeleType.in/@remote_ai_jobs/AbCdEf123/?utm_source=tg", "@Remoteit", "2")
-    c = _post(conn, deps, f"Job link: http://www.teletype.in/@remote_ai_jobs/AbCdEf123#top", "@jobfeeds", "3")
+    a = _post(conn, deps, f"Remote AI Job\n{BASE}", "@example_relocation", "1")
+    b = _post(conn, deps, f"Relocation job\nhttps://TeleType.in/@example_jobs/AbCdEf123/?utm_source=tg", "@example_channel_1", "2")
+    c = _post(conn, deps, f"Job link: http://www.teletype.in/@example_jobs/AbCdEf123#top", "@example_channel_2", "3")
 
     for i in (a, b, c):  # one harvest, ascending ids
         pipeline.run_to_gate(conn, i, deps=deps)
@@ -118,7 +118,7 @@ def test_different_path_case_is_not_a_duplicate(conn, fake_fx):
     fetch, llm = _fetch_counter(), ToolLLM(SCORE(30), SCORE(30))
     deps = _deps(llm, fake_fx, fetch)
     a = _post(conn, deps, f"Job\n{BASE}", "@a", "1")
-    b = _post(conn, deps, "Job\nhttps://teletype.in/@remote_ai_jobs/abcdef123", "@b", "2")
+    b = _post(conn, deps, "Job\nhttps://teletype.in/@example_jobs/abcdef123", "@b", "2")
     for i in (a, b):
         pipeline.run_to_gate(conn, i, deps=deps)
     assert store.get_item(conn, a) and store.get_item(conn, b)

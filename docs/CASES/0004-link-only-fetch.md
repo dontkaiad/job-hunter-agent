@@ -41,14 +41,16 @@ server's region) are on a config denylist and are never requested.
 Fetch: **7 of 8 returned usable text** (`fetch_status`: ok 7, failed 1), 1 failed (cause not diagnosed — e.g. a JS-only
 or bot-protected page).
 
+Host names are replaced by `host_N` (the repository is public).
+
 | Host | Fetch | Score with the page text |
 |---|---|---|
-| teletype.in (3 work items) | ok, 2671 chars each | 18, 18, 18 → below 25 |
-| yoailabs.careers-page.com | ok, 2170 chars | 28 |
-| get.it | ok, 5769 chars | 28 |
-| opentrain.ai | ok, 6000 chars (cap) | 18 → below 25 |
-| seoulstart.com | ok, 1397 chars | `insufficient_content` → stays parked |
-| euremotejobs.com | failed | — (retried up to 3 harvests, then manual) |
+| host_1 (3 work items) | ok, 2671 chars each | 18, 18, 18 → below 25 |
+| host_2 | failed | — (retried up to 3 harvests, then manual) |
+| host_3 | ok, 5769 chars | 28 |
+| host_4 | ok, 2170 chars | 28 |
+| host_5 | ok, 6000 chars (cap) | 18 → below 25 |
+| host_6 | ok, 1397 chars | `insufficient_content` → stays parked |
 
 Score buckets over the 7 fetched: **4 below 25** (would be deleted by the normal
 rule), **2 in 25–59**, **0 at ≥ 60 — nothing would surface**, 1 insufficient.
