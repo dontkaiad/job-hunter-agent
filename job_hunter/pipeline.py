@@ -1052,18 +1052,21 @@ def _do_draft(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
     model = deps.draft_model or deps.cheap_model
     # the page behind a link-only post is part of the vacancy: it carries the tasks and decides the language
     posting = letter.posting_text(item.raw_text, item.fetched_text)
-    warnings = []
+    warnings, meta = [], None
     if deps.letter_style and letter.enabled(deps.profile) and hasattr(deps.llm_client, "complete_tool"):
         out = letter.compose(deps.llm_client, extracted, item.raw_text or "", item.fetched_text, research_data,
                              model, deps.profile)
         draft_text, warnings = out["text"], out["warnings"]
-        if warnings:
-            print(f"[letter] id={item.id} kept with warnings after {out['attempts']} attempts: {warnings}", flush=True)
+        meta = {k: out[k] for k in ("variant", "chosen_by", "quote", "quote_status", "attempts", "rejected", "achievements")}
+        print(f"[letter] id={item.id} variant={out['variant']} chosen_by={out['chosen_by']} quote={out['quote_status']} "
+              f"attempts={out['attempts']} rejected={out['rejected']} warnings={warnings}", flush=True)
     else:
         draft_text = agents.draft(deps.llm_client, extracted, posting, research_data,
                                   model=model, profile=deps.profile)
     merged = agents.merge_aux(item.extracted_json, "draft", draft_text)
     merged = agents.merge_aux(merged, "draft_warning", warnings)
+    if meta:
+        merged = agents.merge_aux(merged, "draft_meta", meta)
     store.update_state(
         conn, item.id, DRAFTED,
         from_state=item.state, kind=KIND_AGENT, actor=ACTOR_AGENT,

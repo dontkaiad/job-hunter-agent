@@ -1,12 +1,10 @@
-"""A cover letter about results: the model writes who the candidate is for this role, code does the rest.
+"""A cover letter about results, assembled from the profile's ready texts. The model writes nothing.
 
-Everything that states a fact about the candidate is a ready text of the private profile: the
-achievements, the «what I build, with what, what matters to me» paragraph (a few variants by role
-type) and the ending. The model writes one or two sentences «who I am», and picks two or three
-achievements and one paragraph by id. Code writes the greeting and neutral lead-ins, inserts the
-ready texts verbatim, so their numbers and verbs cannot change, and checks the model's own
-sentences: no technology, tool or model names, no numbers, no claim of leadership or seniority, and
-the length of the whole letter.
+The private profile holds the achievements, a few variants by role type («who I am» with the paragraph
+that goes with it) and the ending. The model only chooses: two or three achievements, the variant when
+the vacancy's title does not decide it, and one short task of the vacancy to quote. Code chooses the
+variant by title where it can, checks the quote word for word against the vacancy, writes the greeting,
+neutral lead-ins and the one sentence around the quote, and keeps the letter within its length.
 
 PURE except :func:`compose`, which calls the client it is given.
 """
@@ -17,16 +15,24 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import agents, llm
+from . import llm, requirements
 from .profile import Profile
 
-LETTER_MAX_TOKENS = 1200
-WORDS_MIN, WORDS_MAX = 120, 180
-MAX_WHO_SENTENCES = 2
+LETTER_MAX_TOKENS = 400
+WORDS_MAX = {"ru": 180, "en": 200}
+QUOTE_MAX_WORDS, QUOTE_MIN_WORDS = 12, 2
+_GREETING = {"ru": "Здравствуйте!", "en": "Hello,"}
+_TASK_SENTENCE = {"ru": "Меня заинтересовала задача: «{quote}».", "en": 'What caught my attention: "{quote}".'}
 # neutral lead-ins by position: they say nothing about how one achievement relates to another
 _LEAD_INS = {"ru": ("Например,", "Также", "Кроме того,"), "en": ("For example,", "Also,", "In addition,")}
-_GREETING = {"ru": "Здравствуйте!", "en": "Hello,"}
 _CYRILLIC_SHARE_RU = 0.2          # a Russian posting is full of Latin tool names
+
+# the vacancy's title decides the variant when it says clearly enough; checked in this order
+_ROLE_BY_TITLE = (
+    ("backend", re.compile(r"back[\s-]?end|б[эе]к[\s-]?[эе]нд|integrat|интегра|(?<![a-z])api(?![a-z])", re.IGNORECASE)),
+    ("client", re.compile(r"forward[\s-]?deployed|(?<![a-z])fde(?![a-z])|solutions?(?![a-z])|consult|консульт|"
+                          r"customer|клиентск|заказчик", re.IGNORECASE)),
+)
 
 
 def usable(profile: Optional[Profile]) -> List[Any]:
@@ -35,7 +41,7 @@ def usable(profile: Optional[Profile]) -> List[Any]:
 
 
 def enabled(profile: Optional[Profile]) -> bool:
-    """The results-first letter needs two usable achievements, a «what I do» paragraph and the ending."""
+    """The letter needs two usable achievements, a variant with its «who I am», and the ending."""
     return (len(usable(profile)) >= 2 and bool(getattr(profile, "letter_ending", None))
             and bool(getattr(profile, "letter_work", None)))
 
@@ -50,6 +56,14 @@ def letter_lang(posting: str) -> str:
 def posting_text(raw_text: Optional[str], fetched_text: Optional[str]) -> str:
     """The post and the page it links to: a link-only post says nothing about the job by itself. PURE."""
     return "\n\n".join(t.strip() for t in (raw_text, fetched_text) if (t or "").strip())
+
+
+def variant_by_title(title: Optional[str], profile: Profile) -> Optional[Any]:
+    """The variant the vacancy's title decides, or None (then the model picks). PURE."""
+    for role, rx in _ROLE_BY_TITLE:
+        if rx.search(title or ""):
+            return next((w for w in profile.letter_work if w.role == role), None)
+    return None
 
 
 # --- numbers -----------------------------------------------------------------
@@ -89,111 +103,37 @@ def unknown_numbers(text: str, profile: Profile) -> List[str]:
     return sorted(set(numbers(text)) - known)
 
 
-# --- what the model may not say on its own -----------------------------------
+# --- the vacancy's task, quoted ----------------------------------------------
 
-_LEADERSHIP_RE = re.compile(
-    r"руково[дж]|возглав|тим\s?-?лид|тех\.?\s?-?лид|\bteam\s?lead|\btech\s?lead|\bled\b|\bleading\b|\bmanag(?:ed|ing)\b|"
-    r"управля[лю]", re.IGNORECASE)
-_SENIORITY_RE = re.compile(r"\bsenior\b|\bprincipal\b|сеньор|синьор|ведущ(?:ий|ая|им|ей)\b", re.IGNORECASE)
-_LOCAL_MODELS_RE = re.compile(
-    r"локальн\w+\s+(?:\w+\s+)?(?:модел|инференс|llm|запуск|разв[её]рт)|"
-    r"\b(?:local|self-hosted|on-prem\w*)\s+(?:\w+\s+)?(?:models?|llms?|inference)\b", re.IGNORECASE)
-_EXPERIMENTING_RE = re.compile(r"экспериментир|experiment", re.IGNORECASE)
-_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
-# an ending or a greeting the model wrote anyway
-_ENDING_RE = re.compile(
-    r"буду\s+рад|рад[аы]?\s+(?:буду\s+)?(?:обсудить|пообщаться|ответить)|готов[а]?\s+(?:обсудить|ответить|рассказать)|"
-    r"с\s+удовольствием\s+(?:обсужу|расскажу|отвечу)|давайте\s+(?:обсудим|созвонимся)|свяжитесь|портфолио|"
-    r"\b(?:i['’]?d|i\s+would|i['’]?ll)\s+(?:be\s+)?(?:glad|happy|love)|\bhappy\s+to\s+(?:discuss|chat|talk)|"
-    r"\blook(?:ing)?\s+forward|\blet['’]?s\s+(?:talk|connect|discuss)|\bfeel\s+free|\bportfolio\b|https?://|\bwww\.|"
-    r"с\s+уважением|best\s+regards|kind\s+regards", re.IGNORECASE)
-_GREETING_RE = re.compile(r"^\s*(?:здравствуйте|добрый\s+день|привет\w*|hello|hi|dear\s+[\w ]+)\s*[!,.]\s*", re.IGNORECASE)
-
-# --- technology, tool and model names ----------------------------------------
-
-_COMMON_TECH = (
-    "python java javascript typescript golang kotlin c++ c# php ruby scala react vue angular next.js node.js django "
-    "flask fastapi nestjs postgresql postgres mysql mongodb redis clickhouse elasticsearch qdrant pinecone weaviate "
-    "milvus pgvector faiss kafka rabbitmq airflow mlflow docker kubernetes k8s terraform ansible jenkins github gitlab "
-    "git linux aws gcp azure grafana prometheus datadog sentry langfuse langsmith langchain langgraph llamaindex crewai "
-    "autogen openai anthropic claude gpt gemini llama qwen mistral deepseek ollama vllm llama.cpp whisper pytorch "
-    "tensorflow keras huggingface rag mcp n8n dify copilot codex graphql grpc websocket sql nosql ocr vlm "
-    "питон пайтон докер кубернетес реакт постгрес клод гпт гемини ланчейн").split()
-# ordinary words too: only as a name, with the capital letter
-_COMMON_TECH_CASED = ("Go", "Rust", "Swift", "Spring", "Express", "Cursor", "Chroma", "REST")
-_NOT_NAMES = frozenset("ai llm llms ml api apis it ui ux b2b b2c saas backend frontend production local assisted "
-                       "embeddings embedding proxy reverse sql-based and or the for with".split())
-_NAME_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+#]*(?:[.\-][A-Za-z0-9+#]+)*[+#]*")
+def check_quote(quote: Any, posting: str, profile: Profile) -> Tuple[Optional[str], str]:
+    """(the task as the VACANCY words it, status). None when the sentence has to be left out: nothing
+    quoted, too long or too short, not in the vacancy word for word (case, spaces, quote marks and dashes
+    aside), or carrying a number the achievements do not have. PURE."""
+    # line breaks are left as they are: find_quote reads them and the bullets after them itself
+    text = str(quote or "").strip(" \t\r\n.;:,«»\"'“”")
+    if not text:
+        return None, "empty"
+    spans = requirements.find_quote(text, posting)
+    if not spans:
+        return None, "not found"
+    start, end = spans[0]
+    found = " ".join(posting[start:end].split()).strip(" .;:,")
+    words = len(found.split())
+    if words > QUOTE_MAX_WORDS:
+        return None, "too long"
+    if words < QUOTE_MIN_WORDS:
+        return None, "too short"
+    if unknown_numbers(found, profile):
+        return None, "has a number"
+    return found, "used"
 
 
-def tech_dictionary(profile: Profile) -> List[str]:
-    """Names from the profile's lists: everything in ``stack`` (notes in parentheses aside) and the
-    name-shaped words of the other lists, plus a common list. PURE."""
-    names = set(_COMMON_TECH)
-    for line in profile.stack:
-        names.update(w.lower() for w in _NAME_TOKEN_RE.findall(re.sub(r"\([^)]*\)", " ", line)))
-    for line in list(profile.hands_on) + list(profile.in_development) + list(profile.never_claim):
-        for w in _NAME_TOKEN_RE.findall(line):
-            if sum(c.isupper() for c in w) >= 2 or (any(c.isdigit() or c in ".+#" for c in w) and any(c.isalpha() for c in w)):
-                names.add(w.lower().rstrip("."))
-    return sorted(n for n in names if n not in _NOT_NAMES and len(n) > 1 and any(c.isalpha() for c in n))
-
-
-def tech_names_in(text: str, profile: Profile, allowed: str = "") -> List[str]:
-    """Technology, tool and model names standing in ``text``; the words of ``allowed`` (the company's
-    name) do not count. PURE."""
-    for word in re.findall(r"\S+", allowed or ""):
-        text = re.sub(re.escape(word), " ", text or "", flags=re.IGNORECASE)
-    found = []
-    for name in tech_dictionary(profile):
-        # «llama» is not found inside «llama.cpp»
-        m = re.search(r"(?<![A-Za-zА-Яа-я0-9])" + re.escape(name) + r"(?![A-Za-z0-9+#]|\.[A-Za-z])", text or "", re.IGNORECASE)
-        if m:
-            found.append(m.group(0))
-    for name in _COMMON_TECH_CASED:
-        if re.search(r"(?<![A-Za-z])" + re.escape(name) + r"(?![A-Za-z])", text or ""):
-            found.append(name)
-    return sorted(set(found))
-
-
-def strip_ending(text: str) -> str:
-    """Drop a greeting and every closing-like sentence the model wrote: code writes both. PURE."""
-    text = _GREETING_RE.sub("", (text or "").strip())
-    return " ".join(s for s in _SENTENCE_RE.split(text) if s and not _ENDING_RE.search(s)).strip()
-
-
-def violations(who: str, chosen: Sequence[Any], letter_text: str, lang: str, profile: Profile,
-               company: str = "") -> List[str]:
-    """What is wrong with the letter; empty when it may go out. Only ``who`` is the model's own text. PURE."""
-    out = []
-    names = tech_names_in(who, profile, company)
-    if names:
-        out.append("названия технологий в тексте модели: " + ", ".join(names))
-    # numbers arrive only inside the profile's ready texts: one in the model's sentence is its own claim
-    if numbers(who):
-        out.append("числа в тексте модели: " + ", ".join(sorted(set(numbers(who)))))
-    for rx, what in ((_LEADERSHIP_RE, "своё утверждение о руководстве"), (_SENIORITY_RE, "своё утверждение о грейде")):
-        if rx.search(who):
-            out.append(f"{what}: «{rx.search(who).group(0)}»")
-    never = [t for t in profile.never_claim if re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", who, re.IGNORECASE)]
-    if never:
-        out.append("то, что нельзя заявлять: " + ", ".join(never))
-    for sentence in _SENTENCE_RE.split(who):
-        if _LOCAL_MODELS_RE.search(sentence) and not _EXPERIMENTING_RE.search(sentence):
-            out.append("локальные модели без «экспериментирую»")
-    if agents.has_foreign_script(who):
-        out.append("посторонние символы")
-    if not who:
-        out.append("пустое «кто я»")
-    elif len([s for s in _SENTENCE_RE.split(who) if s]) > MAX_WHO_SENTENCES:
-        out.append("«кто я» длиннее двух предложений")
-    elif letter_lang(who) != lang:
-        out.append("язык не совпадает с языком вакансии")
-    if len(chosen) < 2:
-        out.append("выбрано меньше двух достижений")
-    if word_count(letter_text) > WORDS_MAX:
-        out.append(f"объём {word_count(letter_text)} слов, нужно не больше {WORDS_MAX}")
-    return out
+def task_sentence(quote: Optional[str], lang: str) -> str:
+    """The one sentence about the vacancy; empty without a quote. PURE."""
+    if not quote:
+        return ""
+    quote = quote.replace("«", "„").replace("»", "“") if lang == "ru" else quote.replace('"', "'")
+    return _TASK_SENTENCE[lang].format(quote=quote)
 
 
 # --- assembling --------------------------------------------------------------
@@ -206,40 +146,31 @@ def join_lead_in(lead_in: str, phrase: str) -> str:
     return f"{lead_in} {phrase}"
 
 
-def parse(data: Any, profile: Profile) -> Tuple[str, List[Any], Any]:
-    """(who, the chosen achievements: known ids, no repeats, three at most, the «what I do» paragraph:
-    the chosen one or the first). PURE."""
+def parse(data: Any, profile: Profile) -> Tuple[List[Any], Optional[Any], Any]:
+    """(the chosen achievements: known ids, no repeats, three at most; the variant the model named, or
+    None; the quote as given). PURE."""
     data = data if isinstance(data, dict) else {}
     by_id = {a.id: a for a in usable(profile)}
     chosen: List[Any] = []
     for aid in data.get("achievements") if isinstance(data.get("achievements"), list) else []:
         if isinstance(aid, str) and aid in by_id and by_id[aid] not in chosen and len(chosen) < 3:
             chosen.append(by_id[aid])
-    work = next((w for w in profile.letter_work if w.id == data.get("work")), profile.letter_work[0])
-    who = agents.strip_long_dashes(strip_ending(" ".join(str(data.get("who") or "").split())))
-    return who, chosen, work
+    work = next((w for w in profile.letter_work if w.id == data.get("variant")), None)
+    return chosen, work, data.get("quote")
 
 
-def assemble(who: str, chosen: Sequence[Any], work: Any, lang: str, profile: Profile) -> str:
-    """greeting, who I am, the achievements, what I do and why, the ending. PURE."""
+def assemble(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, profile: Profile) -> str:
+    """greeting; who I am and the vacancy's task; the achievements; what I do and why; the ending. PURE."""
     sentences = []
     for lead_in, achievement in zip(_LEAD_INS[lang], chosen):
         phrase = (achievement.ru if lang == "ru" else achievement.en).strip()
         sentence = join_lead_in(lead_in, phrase)
         sentences.append(sentence if sentence.endswith((".", "!", "?")) else sentence + ".")
-    paragraphs = [_GREETING[lang], who, " ".join(sentences), (work.ru if lang == "ru" else work.en).strip(),
+    who = (work.who_ru if lang == "ru" else work.who_en).strip()
+    opening = " ".join(p for p in (who, task_sentence(quote, lang)) if p)
+    paragraphs = [_GREETING[lang], opening, " ".join(sentences), (work.ru if lang == "ru" else work.en).strip(),
                   profile.letter_ending[lang].strip()]
     return "\n\n".join(p for p in paragraphs if p)
-
-
-def fit(who: str, chosen: Sequence[Any], work: Any, lang: str, profile: Profile) -> Tuple[str, List[Any]]:
-    """The letter and the achievements it holds: over the word limit the third, least relevant one goes. PURE."""
-    chosen = list(chosen)
-    text = assemble(who, chosen, work, lang, profile)
-    if word_count(text) > WORDS_MAX and len(chosen) > 2:
-        chosen = chosen[:2]
-        text = assemble(who, chosen, work, lang, profile)
-    return text, chosen
 
 
 def word_count(letter: str) -> int:
@@ -247,80 +178,97 @@ def word_count(letter: str) -> int:
     return len(re.findall(r"[^\W_]+(?:[-’'][^\W_]+)*", re.sub(r"https?://\S+", "", letter or "")))
 
 
+def fit(chosen: Sequence[Any], work: Any, quote: Optional[str], lang: str, profile: Profile) -> Tuple[str, List[Any]]:
+    """The letter and the achievements it holds: over the word limit the third, least relevant one goes. PURE."""
+    chosen = list(chosen)
+    text = assemble(chosen, work, quote, lang, profile)
+    if word_count(text) > WORDS_MAX[lang] and len(chosen) > 2:
+        chosen = chosen[:2]
+        text = assemble(chosen, work, quote, lang, profile)
+    return text, chosen
+
+
+def violations(chosen: Sequence[Any], text: str, lang: str) -> List[str]:
+    """What is wrong with the choice; empty when the letter may go out. PURE."""
+    out = []
+    if len(chosen) < 2:
+        out.append("выбрано меньше двух достижений")
+    if word_count(text) > WORDS_MAX[lang]:
+        out.append(f"объём {word_count(text)} слов, нужно не больше {WORDS_MAX[lang]}")
+    return out
+
+
 # --- the call ----------------------------------------------------------------
 
-def tool(profile: Profile) -> Dict[str, Any]:
+def tool(profile: Profile, ask_variant: bool = True) -> Dict[str, Any]:
+    properties: Dict[str, Any] = {
+        "achievements": {"type": "array", "minItems": 2, "maxItems": 3,
+                         "items": {"type": "string", "enum": [a.id for a in usable(profile)]},
+                         "description": "Ids, most relevant to this vacancy first."},
+        "quote": {"type": "string", "description": "One short task of the vacancy, character for character."},
+    }
+    if ask_variant:
+        properties["variant"] = {"type": "string", "enum": [w.id for w in profile.letter_work],
+                                 "description": "Id of the role-type variant that suits this vacancy."}
     return {
         "name": "submit_letter",
-        "description": "Submit who the candidate is for this role and the choice of ready texts.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "who": {"type": "string", "description": "1-2 sentences: who I am, as this role needs to hear it."},
-                "achievements": {"type": "array", "minItems": 2, "maxItems": 3,
-                                 "items": {"type": "string", "enum": [a.id for a in usable(profile)]},
-                                 "description": "Ids, most relevant to this vacancy first."},
-                "work": {"type": "string", "enum": [w.id for w in profile.letter_work],
-                         "description": "Id of the «what I do» paragraph that suits this role."},
-            },
-            "required": ["who", "achievements", "work"],
-        },
+        "description": "Submit the choice of ready texts and one task quoted from the vacancy.",
+        "input_schema": {"type": "object", "properties": properties, "required": list(properties)},
     }
 
 
-def system_prompt(profile: Profile) -> str:
+def system_prompt(profile: Profile, ask_variant: bool = True) -> str:
     """PURE. Generic rules; the candidate's data comes from the profile."""
-    achievements = "\n".join(f"- id={a.id}\n  RU: {a.ru}\n  EN: {a.en}" for a in usable(profile))
-    work = "\n".join(f"- id={w.id} (for: {w.fits or 'any role'})\n  RU: {w.ru}\n  EN: {w.en}" for w in profile.letter_work)
+    achievements = "\n".join(f"- id={a.id}: {a.ru}" for a in usable(profile))
+    variants = "\n".join(f"- id={w.id} (for: {w.fits or 'any role'})" for w in profile.letter_work)
     return (
-        "You prepare a SHORT cover letter to a recruiter or hiring manager. Business-like and human, about "
-        "RESULTS. Answer only by calling `submit_letter`.\n"
-        "Code writes the greeting, the lead-ins and the ending and inserts the chosen texts VERBATIM. You "
-        "write ONLY `who`.\n"
-        "- who: 1-2 short sentences (about 25 words) on who the candidate is and what kind of work they do, "
-        "angled to this role and company. NO names of technologies, tools, programming languages or models; "
-        "no numbers, no years, no seniority level, no claim of leading anyone; nothing the candidate's "
-        "lists do not support; do not repeat a requirement of the vacancy as the candidate's experience. "
-        "Plain words, no long dashes, no greeting, no closing.\n"
+        "You help assemble a cover letter from ready texts. You write NO text of your own. Answer only by "
+        "calling `submit_letter`.\n"
         "- achievements: the ids of the 2-3 that matter most for THIS vacancy's tasks, most relevant first.\n"
-        "- work: the id of the paragraph whose role type is closest to this vacancy.\n\n"
-        f"{llm._gender_rule(profile.gender)}\n\n"
-        f"HANDS-ON:\n{llm._render_bullets(profile.hands_on)}\n\n"
-        f"NEVER CLAIM:\n{llm._render_bullets(profile.never_claim)}\n\n"
-        f"ACHIEVEMENTS:\n{achievements}\n\n"
-        f"WHAT-I-DO PARAGRAPHS:\n{work}"
+        f"- quote: ONE task the candidate would work on in this job, copied CHARACTER FOR CHARACTER from the "
+        f"vacancy, {QUOTE_MIN_WORDS} to {QUOTE_MAX_WORDS} words, a piece of one line: from the tasks or "
+        "responsibilities, not a requirement for the candidate, not a condition, not a title. Never translate "
+        "or reword it. Empty string if the vacancy names no task.\n"
+        + ("- variant: the id of the role type closest to this vacancy.\n\nVARIANTS:\n" + variants + "\n"
+           if ask_variant else "")
+        + f"\nACHIEVEMENTS:\n{achievements}"
     )
 
 
-def user_prompt(extracted: Any, posting: str, research: Optional[Dict[str, Any]], lang: str) -> str:
+def user_prompt(extracted: Any, posting: str, research: Optional[Dict[str, Any]]) -> str:
     context = {"title": extracted.title, "company": extracted.company}
     if research:
         context["research"] = research
-    language = "RUSSIAN" if lang == "ru" else "ENGLISH"
-    return (
-        f"LANGUAGE (MANDATORY): write `who` in {language}.\n"
-        f"CONTEXT: {json.dumps(context, ensure_ascii=False)}\n\nVACANCY:\n{posting}"
-    )
+    return f"CONTEXT: {json.dumps(context, ensure_ascii=False)}\n\nVACANCY:\n{posting}"
 
 
 def compose(client: Any, extracted: Any, raw_text: str, fetched_text: Optional[str],
             research: Optional[Dict[str, Any]], model: str, profile: Profile) -> Dict[str, Any]:
-    """{text, lang, warnings, attempts, achievements, work, who}. A letter that breaks a rule is generated
-    once more; if it still does, it is returned with ``warnings`` (shown beside the draft, never inside it)."""
+    """{text, lang, warnings, attempts, rejected, achievements, variant, chosen_by, quote, quote_status}.
+    A choice that breaks a rule is asked for once more (``rejected`` keeps why, per attempt); if it still
+    does, the letter is returned with ``warnings`` (shown beside the draft, never inside it)."""
     posting = posting_text(raw_text, fetched_text)
     lang = letter_lang(posting)
-    system, user = system_prompt(profile), user_prompt(extracted, posting, research, lang)
+    by_title = variant_by_title(extracted.title, profile)
+    ask = by_title is None
+    spec = tool(profile, ask)
+    system, user = system_prompt(profile, ask), user_prompt(extracted, posting, research)
     problems: List[str] = []
+    rejected: List[List[str]] = []
     for attempt in (1, 2):
         note = ("\n\nYOUR PREVIOUS ANSWER WAS REJECTED: " + "; ".join(problems) + ". Fix exactly that.") if problems else ""
         with llm.usage_step("draft"):
-            data = client.complete_tool(system, user + note, tool(profile), max_tokens=LETTER_MAX_TOKENS, model=model,
-                                        cache_system=llm.should_cache_system(system, model, [tool(profile)]))
-        who, chosen, work = parse(data, profile)
-        who = agents.normalize_company(who, extracted.company)
-        text, chosen = fit(who, chosen, work, lang, profile)
-        problems = violations(who, chosen, text, lang, profile, extracted.company or "")
+            data = client.complete_tool(system, user + note, spec, max_tokens=LETTER_MAX_TOKENS, model=model,
+                                        cache_system=llm.should_cache_system(system, model, [spec]))
+        chosen, named, quoted = parse(data, profile)
+        work = by_title or named or profile.letter_work[0]
+        quote, quote_status = check_quote(quoted, posting, profile)
+        text, chosen = fit(chosen, work, quote, lang, profile)
+        problems = violations(chosen, text, lang)
         if not problems:
             break
-    return {"text": text, "lang": lang, "warnings": problems, "attempts": attempt,
-            "achievements": [a.id for a in chosen], "work": work.id, "who": who}
+        rejected.append(problems)
+    return {"text": text, "lang": lang, "warnings": problems, "attempts": attempt, "rejected": rejected,
+            "achievements": [a.id for a in chosen], "variant": work.id,
+            "chosen_by": "title" if by_title else ("model" if named else "default"),
+            "quote": quote, "quote_status": quote_status}

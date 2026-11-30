@@ -127,12 +127,17 @@ achievements:
     ru: "Перевела поиск по документам на гибридный: доля найденного выросла с 60% до 90%."
     en: "I moved document search to hybrid retrieval: the share found rose from 60% to 90%."
 
-# about_work: ready «what I build, with what, what matters to me» paragraphs, a few by role type; the model picks
-# one by id. The ending is appended by code exactly as written here; the model writes neither.
+# about_work: variants by role type. Each has «who I am» (who) and the paragraph «what I build, with what, what
+# matters to me» (ru / en) that goes with it. `role: backend` / `role: client` let code choose by the vacancy's
+# title; otherwise the model picks by `for`. The ending is appended by code. The model writes none of it.
 letter:
   about_work:
     - id: backend
+      role: backend
       for: "backend, integrations"
+      who:
+        ru: "Я инженер и делаю прикладные сервисы."
+        en: "I am an engineer building applied services."
       ru: "Делаю сервисы и интеграции от схемы данных до запуска. Мне важно, чтобы ими пользовались."
       en: "I build services and integrations from the data model to launch. I care that people use them."
   ending:

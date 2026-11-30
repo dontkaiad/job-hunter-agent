@@ -63,13 +63,17 @@ class DraftIntro:
 
 @dataclass(frozen=True)
 class WorkParagraph:
-    """A ready paragraph of the cover letter: what the candidate builds, with what, and what matters to
-    them. The model only picks one by id; ``fits`` tells it for which roles."""
+    """One variant of the cover letter by role type: «who I am» (``who_*``) and the paragraph «what I
+    build, with what, what matters to me» (``ru`` / ``en``) that goes with it. ``role`` lets code choose
+    by the vacancy's title; otherwise the model picks by ``fits``."""
 
     id: str
     ru: str
     en: str
+    who_ru: str = ""
+    who_en: str = ""
     fits: str = ""
+    role: str = ""
 
 
 @dataclass(frozen=True)
@@ -214,10 +218,13 @@ def _parse_letter_work(raw: Any) -> List[WorkParagraph]:
         if not isinstance(entry, Mapping):
             continue
         pid, ru, en = (_as_str(entry.get(k)) for k in ("id", "ru", "en"))
-        if pid and ru and en and pid not in seen:
+        who = entry.get("who") if isinstance(entry.get("who"), Mapping) else {}
+        who_ru, who_en = (_as_str(who.get(k)) for k in ("ru", "en"))
+        if pid and ru and en and who_ru and who_en and pid not in seen:
             seen.add(pid)
             out.append(WorkParagraph(id=pid, ru=" ".join(ru.split()), en=" ".join(en.split()),
-                                     fits=_as_str(entry.get("for"))))
+                                     who_ru=" ".join(who_ru.split()), who_en=" ".join(who_en.split()),
+                                     fits=_as_str(entry.get("for")), role=_as_str(entry.get("role")).lower()))
     return out
 
 
