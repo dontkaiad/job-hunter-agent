@@ -45,7 +45,7 @@ _HEADINGS: Dict[str, Tuple[str, ...]] = {
         "location", "language", "compensation", "responsibilities", "what you will build",
         "what you'll build", "what you'll do", "what you will do", "what we offer", "benefits", "travel", "interview process", "the bar",
         "this role is not for", "in this role you will", "you might thrive in this role if you",
-        "qualifications", "about us", "the role", "why join",
+        "qualifications", "about us", "the role", "why join", "how we work", "how you work", "how to apply", "to apply",
     ),
 }
 
@@ -85,7 +85,7 @@ def _is_heading(text: str, start: int, end: int, phrase: str) -> bool:
     before_bare = re.sub(r"[^\w.!?…:/\n]+$", "", before)
     opens = not before_bare or before_bare[-1] in ".!?…:\n" or before_bare.endswith("//")
     rest = after.lstrip(" \t")
-    return opens and (not rest or rest[0].isupper() or rest[0].isdigit() or rest[0] in "\n•-—–(")
+    return opens and (not rest or rest[0].isupper() or rest[0].isdigit() or rest[0] in "\n•-—–(" or rest.startswith("http"))
 
 
 def find_headings(text: str) -> List[Dict[str, Any]]:
