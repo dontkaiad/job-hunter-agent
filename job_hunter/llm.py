@@ -665,7 +665,10 @@ _TOOL_OUTPUT_FORMAT = (
     "not required, not critical, not a blocker or learnable on the job, and never "
     "write HARD or SOFT: code decides that from your quotes. The presentation "
     "advice in REQUIREMENT SEVERITY above (⚠️, softer wording) does not apply to "
-    "your answer; its weighting still guides the score.\n\n"
+    "your answer; its weighting still guides the score.\n"
+    "NEVER mention how this system works in any field: no guards or deterministic "
+    "or separate checks, no scoring rules or what is or is not scored, no salary "
+    "floor or any other threshold from the profile.\n\n"
 )
 
 _SCORE_SCAFFOLD = (
@@ -1403,6 +1406,23 @@ def llm_extract(
     return parse_extract_response(text, source_channel, source_link)
 
 
+# The answer's language is decided here, not by the model: left to «the same language as the posting»,
+# the cheap model answered in English to Russian postings. A Russian posting is full of Latin tool
+# names, so a share of Cyrillic is enough (the drafts' majority rule is not).
+_CYRILLIC_SHARE_RU = 0.2
+_LANGUAGE_LINE = (
+    "\n\nLANGUAGE (MANDATORY): write `summary`, every `fits` and `risks` sentence and every `note` "
+    "in {language}. Keep each `quote` exactly as the posting has it."
+)
+
+
+def posting_lang(text: str) -> str:
+    """'ru' or 'en' for the text of the answer. PURE."""
+    cyrillic = sum(1 for c in text if "Ѐ" <= c <= "ӿ")
+    latin = sum(1 for c in text if "a" <= c.lower() <= "z")
+    return "ru" if cyrillic and cyrillic >= _CYRILLIC_SHARE_RU * (cyrillic + latin) else "en"
+
+
 @_labelled("score")
 def llm_score(
     client: LLMClient,
@@ -1430,9 +1450,11 @@ def llm_score(
         # Production path: forced tool call -> schema-shaped object, no prose.
         system = build_score_system(profile or example_profile(), tool=True, version=prompt_version,
                                     grade_by_requirements=grade_by_requirements)
+        lang = posting_lang(f"{raw_text}\n{fetched_text or ''}")
         data = client.complete_tool(
             system,
-            build_score_prompt(extracted, raw_text, fetched_text),
+            build_score_prompt(extracted, raw_text, fetched_text)
+            + _LANGUAGE_LINE.format(language="RUSSIAN" if lang == "ru" else "ENGLISH"),
             SCORE_TOOL,
             max_tokens=SCORE_TOOL_MAX_TOKENS,
             model=model,
@@ -1442,9 +1464,7 @@ def llm_score(
         out = parse_score_tool_input(data)
         parts = out.pop("parts", None)
         if parts is not None:
-            texts = (raw_text, fetched_text)
-            out.update(requirements.compose(out["score"], texts=texts, lang=_detect_lang(f"{raw_text}\n{fetched_text or ''}"),
-                                            **parts))
+            out.update(requirements.compose(out["score"], texts=(raw_text, fetched_text), lang=lang, **parts))
         return out
     system = build_score_system(profile or example_profile(), version=prompt_version,
                                 grade_by_requirements=grade_by_requirements)

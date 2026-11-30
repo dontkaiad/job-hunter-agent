@@ -144,10 +144,12 @@ def _normalise(text: str) -> Tuple[str, List[int]]:
     return "".join(out).rstrip(), index
 
 
-def find_quote(quote: str, text: str) -> List[Tuple[int, int]]:
-    """Every place [start, end) of ``text`` that reads as ``quote``. Whole words only."""
-    needle = _normalise(quote or "")[0].strip(" .;:,\"'")
-    if len(needle) < MIN_QUOTE_CHARS:
+def _needle(quote: str) -> str:
+    return _normalise(quote or "")[0].strip(" .;:,\"'")
+
+
+def _spans(needle: str, text: str) -> List[Tuple[int, int]]:
+    if not needle:
         return []
     hay, index = _normalise(text or "")
     spans = []
@@ -160,6 +162,13 @@ def find_quote(quote: str, text: str) -> List[Tuple[int, int]]:
             spans.append((index[pos], index[end - 1] + 1))
         pos = hay.find(needle, pos + 1)
     return spans
+
+
+def find_quote(quote: str, text: str) -> List[Tuple[int, int]]:
+    """Every place [start, end) of ``text`` that reads as ``quote``. Whole words only; a quote shorter
+    than MIN_QUOTE_CHARS matches too many places to be placed."""
+    needle = _needle(quote)
+    return _spans(needle, text) if len(needle) >= MIN_QUOTE_CHARS else []
 
 
 # --- the item's own marker ---------------------------------------------------
@@ -210,7 +219,9 @@ def classify(quote: str, texts: Sequence[Optional[str]]) -> Dict[str, Any]:
             rank = {REQUIRED: 0, _PLUS: 1}.get(section["kind"] if section else None, 2)
             places.append((rank, order, start, end, text, headings, section))
     if not places:
-        return {"found": False, "severity": UNKNOWN, "source": None, "heading": None, "quote": quote.strip()}
+        short = len(_needle(quote)) < MIN_QUOTE_CHARS and any(_spans(_needle(quote), t) for t in texts if t)
+        return {"found": False, "short": short, "severity": UNKNOWN, "source": None, "heading": None,
+                "quote": quote.strip()}
     _, _, start, end, text, headings, section = min(places, key=lambda p: p[:3])
     found = {"found": True, "quote": " ".join(text[start:end].split()), "heading": section["name"] if section else None}
     marker = _item_marker(text, start, end, headings)
@@ -238,9 +249,12 @@ _SEVERITY_TALK = re.compile(
     r"\bnot\s+(?:a\s+)?(?:hard[- ])?(?:blocker|disqualifier)\b|\bnot\s+blocking\b|\bnon-?blocking\b|"
     r"\bnot\s+(?:strictly\s+)?(?:required|critical|mandatory|necessary)\b|"
     r"\b(?:does|do|did)(?:\s+not|n['’]t)\s+(?:require|demand)\b|"
-    r"\bno\s+(?:\w+\s+){0,3}(?:requirement\w*|(?:is\s+)?required)\b|"
+    r"\bno\s+(?:\w+\s+){0,3}requirements?(?![\w-])|"
     r"\bnice[- ]to[- ]have\b|\bdesired\b|\boptional\b|\b(?:can|could)\s+be\s+learned\b|"
-    r"\blearn(?:ed)?\s+on\s+the\s+job\b|\b(?:soft|hard)\s+requirement",
+    r"\blearn(?:ed)?\s+on\s+the\s+job\b|\b(?:soft|hard)\s+requirement|"
+    # «a soft expectation», «no hard blockers», «no formal degree or seniority proof required»
+    r"\bsoft\s+(?:expectation|preference)|\bno\s+(?:[\w-]+\s+){0,2}blockers?\b|(?:нет|без)\s+(?:\w+\s+){0,2}блокер|"
+    r"\bno\s+(?:[\w-]+\s+){0,6}(?:is\s+|are\s+)?required\b(?=\s*(?:$|[.;,)]))",
     re.IGNORECASE)
 _LABELS = re.compile(r"\b(?:HARD|SOFT)\b")            # case-sensitive: the prompt's internal labels
 
@@ -248,6 +262,22 @@ _LABELS = re.compile(r"\b(?:HARD|SOFT)\b")            # case-sensitive: the prom
 def severity_talk(sentence: str) -> Optional[str]:
     """The words that made ``sentence`` a severity claim, or None."""
     m = _SEVERITY_TALK.search(sentence or "") or _LABELS.search(sentence or "")
+    return m.group(0) if m else None
+
+
+# How the system works is not for the reader: guards, scoring rules, thresholds from the profile.
+_INTERNAL_TALK = re.compile(
+    r"\b(?:deterministic|separate)\s+(?:[\w-]+\s+){0,2}(?:guard|check|filter)\b|\b(?:geo|salary|location)[- ]guard|"
+    r"\bdoes\s+not\s+affect\s+(?:[\w-]+\s+){0,2}scor|\bnot\s+scored\b|\brole[- ]fit\s+scoring\b|"
+    r"\bprofile\s+(?:flags|floor|threshold)\b|\bsalary\s+floor\b|\bcandidate['’]s\s+floor\b|"
+    r"детерминированн\w+\s+(?:гард|проверк)|гео[- ]?гард|отдельн\w+\s+(?:гард|проверк)|"
+    r"не\s+влия\w+\s+на\s+скор|в\s+скор\w*\s+не\s+учит|минимальн\w+\s+порог|порог\w*\s+(?:из\s+)?(?:профил|зарплат)",
+    re.IGNORECASE)
+
+
+def internal_talk(sentence: str) -> Optional[str]:
+    """The words that made ``sentence`` talk about the system's own mechanics, or None."""
+    m = _INTERNAL_TALK.search(sentence or "")
     return m.group(0) if m else None
 
 
@@ -261,6 +291,7 @@ _WORDS = {
         (OPTIONAL, "item"): "➖ Не обязательное (сказано в самом пункте): «{quote}».",
         (UNKNOWN, None): "❔ Насколько обязательно, в тексте не сказано: «{quote}».",
         "missing": "❔ В тексте не нашёл такой цитаты: «{quote}».",
+        "short": "❔ Цитата слишком короткая, раздел не определяю: «{quote}».",
         "more": "…и ещё пунктов: {n}.", "summary": "Оценка по роли",
     },
     "en": {
@@ -270,6 +301,7 @@ _WORDS = {
         (OPTIONAL, "item"): "➖ Not mandatory (the item says so): “{quote}”.",
         (UNKNOWN, None): "❔ The posting does not say how mandatory: “{quote}”.",
         "missing": "❔ This quote is not in the posting: “{quote}”.",
+        "short": "❔ Too short a quote to place in a section: “{quote}”.",
         "more": "…and more items: {n}.", "summary": "Role fit",
     },
 }
@@ -292,10 +324,12 @@ def compose(score: int, summary: str, fits: Any, gaps: Any, risks: Any,
     dropped: List[Dict[str, str]] = []
 
     def keep(field: str, sentence: str) -> bool:
-        matched = severity_talk(sentence)
-        if matched:
-            dropped.append({"field": field, "text": sentence, "matched": matched})
-        return not matched
+        for kind, check in (("severity", severity_talk), ("internal", internal_talk)):
+            matched = check(sentence)
+            if matched:
+                dropped.append({"field": field, "kind": kind, "text": sentence, "matched": matched})
+                return False
+        return True
 
     summary = re.sub(r"\s*[-—–:]?\s*\d{1,3}\s*/\s*100\.?\s*$", "", (summary or "").strip()).rstrip(" .")
     if not summary or not keep("summary", summary):
@@ -317,7 +351,10 @@ def compose(score: int, summary: str, fits: Any, gaps: Any, risks: Any,
         quote = item["quote"].strip(" .;:")
         if len(quote) > MAX_QUOTE_SHOWN:
             quote = quote[:MAX_QUOTE_SHOWN].rsplit(" ", 1)[0] + "…"
-        template = words["missing"] if not item["found"] else words[(item["severity"], item["source"])]
+        if item["found"]:
+            template = words[(item["severity"], item["source"])]
+        else:
+            template = words["short" if item.get("short") else "missing"]
         text = template.format(heading=(item["heading"] or "").strip(" :_"), quote=quote)
         return f"{text} {_bare(item['note'])}".strip()
 

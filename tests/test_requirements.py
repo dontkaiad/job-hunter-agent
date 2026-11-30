@@ -145,6 +145,9 @@ def test_a_quote_cut_inside_a_word_does_not_match():
     "A gap, though not a blocker for written work.", "English is not a disqualifier.", "The role does not require a degree.",
     "No hard degree requirement is stated.", "Kafka is nice-to-have.", "ML is a desired qualification.",
     "Это прописано в HARD-секции.", "Раздел требований, т.е. HARD.", "Помечено как (SOFT).",
+    "The posting names no years, so this is a soft expectation.", "No hard blockers, only mild headwinds.",
+    "Middle-grade autonomy expected; no formal degree or seniority proof required; remote.",
+    "Фит хороший, явных блокеров нет, без жёстких блокеров.", "No formal years are required.",
 ])
 def test_severity_talk_is_caught(sentence):
     assert R.severity_talk(sentence)
@@ -155,9 +158,67 @@ def test_severity_talk_is_caught(sentence):
     "Стек совпадает: Python, FastAPI и PostgreSQL.", "Агенты освоены в production.",
     "The stack overlaps strongly with the profile.", "The title says Senior while the duties read as hands-on.",
     "Работа требует переезда на Кипр.", "The posting requires 5 years of experience.", "Soft skills matter in this role.",
+    "No explicit presales or requirements-gathering experience is in the profile.",
+    "She has no experience with the required stack.", "The team builds guardrails and evals.",
 ])
 def test_ordinary_sentences_are_kept(sentence):
     assert R.severity_talk(sentence) is None
+
+
+@pytest.mark.parametrize("sentence", [
+    "Location is handled by a separate deterministic guard and does not affect role-fit scoring.",
+    "The candidate's profile flags that a junior-titled role requires a higher figure.",
+    "It is unclear whether this meets the candidate's floor.", "Гео проверяет отдельная проверка.",
+    "Локация в скоре не учитывается.", "Зарплата выше минимального порога.", "Ниже порога зарплаты из профиля.",
+])
+def test_talk_about_the_system_is_dropped(sentence):
+    assert R.internal_talk(sentence)
+    out = R.compose(60, "Фит", [sentence], [], [], ["Требования:\n- Python"])
+    assert sentence not in out["reasoning"] and out["dropped"][0]["kind"] == "internal"
+
+
+@pytest.mark.parametrize("sentence", [
+    "The team builds guardrails against hallucinations.", "Роль про детерминированные пайплайны и эвалы.",
+    "Вакансия не называет зарплату.", "The posting states no salary.",
+])
+def test_ordinary_talk_is_not_internal(sentence):
+    assert R.internal_talk(sentence) is None
+
+
+def test_a_quote_too_short_to_place_is_not_called_missing():
+    text = "Требуется Senior AI Engineer"
+    short = R.classify("Senior", [text])
+    assert (short["found"], short["short"]) == (False, True)
+    assert R.classify("Junior", [text])["short"] is False
+    out = R.compose(62, "Фит", [], [{"quote": "Senior", "coverage": "none", "note": ""}], [], [text])
+    assert "❔ Цитата слишком короткая, раздел не определяю: «Senior»." in out["reasoning"]
+    assert "не нашёл" not in out["reasoning"]
+
+
+@pytest.mark.parametrize("text, lang", [
+    ("Требуется «Senior AI Engineer (Python / LLM / AI Agents)» Remote Компания ищет специалиста. "
+     "Навыки: #Python #LLM #Langgraph #FastAPI #PostgreSQL #ApacheKafka", "ru"),
+    ("Разработка AI-агентов на LangGraph", "ru"),
+    ("Applied AI Engineer. Remote. Strong English communication is required.", "en"),
+    ("AI Engineer, LLM. Contact: Иван", "en"), ("", "en"),
+])
+def test_the_language_of_the_answer(text, lang):
+    assert llm.posting_lang(text) == lang
+
+
+@pytest.mark.parametrize("text, language", [(BOARD, "in RUSSIAN."), (FLAT_EN, "in ENGLISH.")])
+def test_code_tells_the_model_the_language(text, language):
+    seen = []
+
+    class Spy(PartsLLM):
+        def complete_tool(self, system, user, tool, **kw):
+            seen.append((system, user))
+            return super().complete_tool(system, user, tool, **kw)
+
+    llm.llm_score(Spy(ANSWER), ExtractResult(title="t", source_channel="@c"), text)
+    system, user = seen[0]
+    assert language in user and "LANGUAGE (MANDATORY)" in user
+    assert "NEVER mention how this system works" in system
 
 
 # --- the composed text ------------------------------------------------------
