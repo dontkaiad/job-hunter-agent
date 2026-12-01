@@ -564,9 +564,13 @@ def update_state(
     channel: Optional[str] = None,
     actor_id: Optional[str] = None,
     extract_mode: Optional[str] = None,
+    reject_reason: Optional[str] = None,
 ) -> None:
     """Atomically update work_items.state (+ optional fields) and append a
     state_transitions row in the SAME transaction.
+
+    ``reject_reason`` (one of ``REJECT_REASONS``) also bumps today's ``reject_counts`` row in that same
+    transaction; the counter is best-effort and never blocks the move (see ``count_reject``).
 
     ``channel`` / ``actor_id`` record WHO moved it: dashboard | bot | api | script |
     system. A human (hitl) decision made by code that did not say where it came from
@@ -613,6 +617,8 @@ def update_state(
              channel or ("script" if kind == "hitl" else "system"),
              None if actor_id is None else str(actor_id)),
         )
+        if reject_reason is not None:
+            count_reject(conn, reject_reason)
     except Exception:
         conn.rollback()
         raise
@@ -1078,16 +1084,53 @@ def replace_extraction(
     conn.commit()
 
 
-def delete_item(conn: psycopg.Connection, item_id: int) -> None:
+def delete_item(conn: psycopg.Connection, item_id: int, *, reject_reason: Optional[str] = None) -> None:
     """Delete a work_item and its transition audit log.
 
     Used to drop low-score vacancies after scoring so they never persist in a
     terminal state (rejected). The item briefly existed in discovered/extracted/
     scored states during processing — this cleans it up completely.
+
+    ``reject_reason`` bumps today's ``reject_counts`` row in the same transaction: the deleted card
+    leaves no other trace. Retention cleanups (purge_*) pass nothing: those cards were counted when
+    they were rejected.
     """
     conn.execute("DELETE FROM state_transitions WHERE item_id = %s", (item_id,))
     conn.execute("DELETE FROM work_items WHERE id = %s", (item_id,))
+    if reject_reason is not None:
+        count_reject(conn, reject_reason)
     conn.commit()
+
+
+# Why a card was refused or dropped by the pipeline itself (a person's own decision is not counted here).
+# Numbers only: see reject_counts in migrations/schema_pg.sql. "threshold_persist" is a score below
+# min_persist (deleted, 25 by default), "threshold_surface" one between min_persist and the surface
+# threshold (kept as rejected, 25-49 by default); "other" is the topic gate, junk text and anything else.
+REJECT_REASONS = (
+    "salary", "office", "residency", "threshold_persist", "threshold_surface", "geo", "dedup", "other",
+)
+
+
+def count_reject(conn: psycopg.Connection, reason: str) -> None:
+    """Add one to today's (UTC) ``reject_counts`` row for ``reason``. Does not commit: it rides on the
+    caller's transaction. Best-effort inside a savepoint: a failure here (missing table, a reason
+    outside ``REJECT_REASONS``) is logged and must never block the rejection itself."""
+    if reason not in REJECT_REASONS:
+        reason = "other"
+    try:
+        conn.execute("SAVEPOINT reject_count")      # ResilientConn has no .transaction(): plain SQL
+        try:
+            conn.execute(
+                "INSERT INTO reject_counts (day, reason, n) VALUES (%s, %s, 1) "
+                "ON CONFLICT (day, reason) DO UPDATE SET n = reject_counts.n + 1",
+                (now_iso()[:10], reason),
+            )
+            conn.execute("RELEASE SAVEPOINT reject_count")
+        except Exception:
+            conn.execute("ROLLBACK TO SAVEPOINT reject_count")
+            raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"[reject_counts] not counted ({type(exc).__name__}); the rejection goes on", flush=True)
 
 
 def set_extracted(

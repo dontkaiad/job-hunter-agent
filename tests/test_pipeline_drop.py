@@ -66,7 +66,7 @@ def test_score_below_threshold_drops_item():
          patch("job_hunter.pipeline.store.update_state") as mock_update:
         result = _do_reject_or_surface(conn, item, deps)
 
-    mock_delete.assert_called_once_with(conn, item.id)
+    mock_delete.assert_called_once_with(conn, item.id, reject_reason="threshold_persist")
     mock_update.assert_not_called()
     assert result.status == "noop"
     assert "dropped" in (result.reason or "")

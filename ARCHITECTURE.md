@@ -107,6 +107,12 @@ Four tables, defined in `migrations/schema_pg.sql`:
   messages (incremental ingest, no re-processing the whole channel).
 - **`ops_heartbeat`** — operational timestamps (e.g. last successful harvest),
   read by the staleness watchdog (see Observability).
+- **`reject_counts`** — `(day, reason, n)`: how many cards the pipeline refused or dropped per UTC day
+  and reason (`salary`, `office`, `residency`, `threshold_persist`, `threshold_surface`, `geo`, `dedup`,
+  `other`). Numbers only: no id, text, company or channel. A card scored below `min_persist` is deleted
+  with its journal, so this is the only trace of why it left. Bumped in the same transaction as the move
+  or deletion (`store.count_reject`); best-effort, never blocks the rejection. Not back-filled. A person's
+  own decision is not counted.
 
 Postgres is reached via psycopg 3. The deployment shares an existing Postgres
 instance; the dashboard additionally uses a separate auth database for login
