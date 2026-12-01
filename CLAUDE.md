@@ -45,12 +45,20 @@ This repository is public.
 - A script that saves a result anonymises the names itself (`evals/common.anonymize_hosts`). Fixing
   the file by hand after a run does not count: the next run would bring them back.
 
+## Commit author
+
+- Every commit and every squash is authored and committed by `Kai Lark <noreply@heylark.dev>`. No other address, no personal mailbox.
+- No `Co-Authored-By` trailer and no «Generated with Claude Code» line in commits or PR descriptions.
+- Git history is not rewritten.
+- Before committing, `git var GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT` must show exactly that author. The `GIT_AUTHOR_*` / `GIT_COMMITTER_*` environment variables beat `git config`, so they count too.
+- Squash a PR locally (`git merge --squash` on a detached `origin/main`, push to `main`, close the PR with the commit hash). The GitHub merge button takes the author address from the account settings, not from this rule.
+
 ## Who merges a pull request
 
 **The assistant (Claude Code) merges it itself** when all of this holds:
 
 - CI is green and there are no conflicts;
-- squash, author `Kai Lark`, no `Co-Authored-By` and no «Generated with» line. Squash locally
+- squash, author `Kai Lark <noreply@heylark.dev>`, no `Co-Authored-By` and no «Generated with» line. Squash locally
   (`git merge --squash`) and push to `main`, then close the PR with the commit hash: a merge made on
   GitHub takes the author address from the account settings;
 - after the deploy, a read-only check: containers healthy, no errors, no `PROFILE INCOMPLETE`.
