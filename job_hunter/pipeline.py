@@ -608,7 +608,7 @@ def _do_score(conn: psycopg.Connection, item: WorkItem, deps: Deps) -> AdvanceRe
             store.update_state(
                 conn, item.id, REJECTED,
                 from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
-                reason=SKIP_REASON_TOPIC,
+                reason=SKIP_REASON_TOPIC, reject_reason="other",
             )
             return AdvanceResult("moved", item.id, item.state, REJECTED, "T29", SKIP_REASON_TOPIC,
                                  extra={"score_skipped": True})
@@ -781,6 +781,21 @@ def _is_prefilter_drop(item: WorkItem) -> bool:
     return str(note).startswith("prefilter:")
 
 
+def _low_score_reason(item: WorkItem, default: str) -> str:
+    """The reject_counts reason of a card the scorer gave a low score: a duplicate of another vacancy
+    (``dedup``), a junk text or a heuristic-only score (``other``: not a judgement of the scorer), else
+    ``default`` (a score the model gave: the threshold the caller applied)."""
+    try:
+        note = str(json.loads(item.extracted_json or "{}").get(REASONING_KEY) or "")
+    except Exception:
+        note = ""
+    if note.startswith("prefilter: duplicate"):
+        return "dedup"
+    if note.startswith("prefilter:") or item.extract_mode in store.PROTECTED_EXTRACT_MODES:
+        return "other"
+    return default
+
+
 def _maybe_shadow_copy(conn: psycopg.Connection, item: WorkItem, deps: Deps, score,
                        kind: str = "score", rate_percent: Optional[int] = None) -> None:
     """Best-effort: keep a copy of a deterministic share of model-scored deletions (kind
@@ -916,6 +931,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
                 from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
                 reason=(f"score {scoring.clamp_score(score)} < {min_persist}: kept "
                         f"{deps.heuristic_keep_days}d (extract_mode={item.extract_mode})"),
+                reject_reason=_low_score_reason(item, "threshold_persist"),
             )
             print(f"[harvest] kept id={item.id} score={score} (heuristic extract, not deleted)", flush=True)
             return AdvanceResult(
@@ -923,7 +939,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
                 extra={"score": scoring.clamp_score(score)},
             )
         _maybe_shadow_copy(conn, item, deps, score)
-        store.delete_item(conn, item.id)
+        store.delete_item(conn, item.id, reject_reason=_low_score_reason(item, "threshold_persist"))
         print(
             f"[harvest] dropped id={item.id} url={item.source_link!r} "
             f"score={score} < {min_persist}",
@@ -942,6 +958,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
             conn, item.id, REJECTED,
             from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
             reason=f"hard reject: salary below EUR {deps.profile.salary_floor_eur:.0f}/mo floor",
+            reject_reason="salary",
         )
         return AdvanceResult(
             "moved", item.id, item.state, REJECTED, "T3", "hard reject (salary)",
@@ -953,6 +970,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
             conn, item.id, REJECTED,
             from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
             reason="hard reject: оффлайн без релокации/визы — физически недоступно",
+            reject_reason="office",
         )
         return AdvanceResult(
             "moved", item.id, item.state, REJECTED, "T3", "hard reject (location)",
@@ -968,6 +986,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
             conn, item.id, REJECTED,
             from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
             reason="hard reject: удалёнка ограничена резидентством без релокации/визы — физически недоступно",
+            reject_reason="residency",
         )
         return AdvanceResult(
             "moved", item.id, item.state, REJECTED, "T3", "hard reject (remote geo-restricted)",
@@ -986,6 +1005,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
                 conn, item.id, REJECTED,
                 from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
                 reason=f"geo cut: {cut}",
+                reject_reason="geo",
             )
             return AdvanceResult(
                 "moved", item.id, item.state, REJECTED, "T3", "geo cut",
@@ -1008,6 +1028,7 @@ def _do_reject_or_surface(conn: psycopg.Connection, item: WorkItem, deps: Deps) 
         conn, item.id, REJECTED,
         from_state=item.state, kind=KIND_DETERMINISTIC, actor=ACTOR_SYSTEM,
         reason=f"score {scoring.clamp_score(score)} < T",
+        reject_reason=_low_score_reason(item, "threshold_surface"),
     )
     return AdvanceResult(
         "moved", item.id, item.state, REJECTED, "T3", "below threshold",

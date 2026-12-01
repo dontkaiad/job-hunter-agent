@@ -281,3 +281,15 @@ CREATE TABLE IF NOT EXISTS pipeline_control (
     paused     BOOLEAN NOT NULL DEFAULT FALSE,
     changed_at TEXT NOT NULL
 );
+
+-- Rejection counters (NOT pipeline state; added 2026-12-01, NOT back-filled: counting starts at deploy).
+-- One row per (UTC day, reason): numbers only, no item id, text, company or channel. A card scored
+-- below min_persist is deleted together with its journal, so this is the only trace of why it left.
+-- Incremented in the SAME transaction as the state move / the deletion (store.count_reject).
+-- day is 'YYYY-MM-DD' (UTC), matching the schema's TEXT datetime convention.
+CREATE TABLE IF NOT EXISTS reject_counts (
+    day    TEXT    NOT NULL,
+    reason TEXT    NOT NULL,
+    n      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, reason)
+);
