@@ -174,15 +174,49 @@ def mentions_relocation(text: Optional[str]) -> bool:
     return bool(_RELOCATION_WORDS_RE.search(text or ""))
 
 
+# A phrase that says the employer HELPS with a visa or a work permit. Narrower than the word list above on
+# purpose: «H-1B transfers considered», «US work authorization required», a bare «visa» or «work permit»
+# are requirements or conditions, not help, and must not back an «offered».
+_VISA_HELP_VERB = (
+    r"(?:handl\w*|cover\w*|arrang\w*|assist\w*|help\w*|pay(?:s|ing)?\s+for|"
+    r"take[sn]?\s+care\s+of|taking\s+care\s+of)"
+)
+_VISA_SPONSORSHIP_RE = re.compile(
+    r"sponsor\w*"
+    r"|visa[\s-]+(?:support|assistance|help|relocation)"
+    r"|provid\w*\s+(?:a\s+|the\s+|your\s+|work\s+)?visas?(?!\w)"
+    r"|" + _VISA_HELP_VERB + r"\W+(?:\w+\W+){0,3}?visas?(?!\w)"
+    r"|" + _VISA_HELP_VERB + r"\W+(?:\w+\W+){0,3}?work[\s-]+permits?(?!\w)"
+    r"|(?:visas?|work[\s-]+permits?)\s+(?:(?:is|are|will\s+be|can\s+be)\s+)?(?:provided|arranged|handled|covered|paid)"
+    r"|relocation\s+(?:assistance|package|support|help|budget|bonus|stipend|allowance)"
+    r"|(?:help|assist)\w*\W+(?:\w+\W+){0,3}?relocat\w*"
+    # Cyrillic
+    r"|спонсор\w*|спонсир\w*|визов\w*\s+(?:поддержк|помощ|спонсор|сопровожд)\w*"
+    r"|(?:помощ\w*|поддержк\w*|помога\w*|поможем)\s+(?:\w+\s+){0,2}?(?:виз\w*|разрешени\w+\s+на\s+работу|релокаци\w*|переезд\w*)"
+    r"|релокационн\w*\s+(?:пакет|помощь|поддержк\w*)"
+    r"|(?:оформ\w*|оплач\w*|оплат\w*)\s+(?:\w+\s+){0,2}?виз\w*",
+    re.I,
+)
+
+
+def mentions_visa_sponsorship(text: Optional[str]) -> bool:
+    """The text says the employer sponsors or helps with a visa / work permit or relocation. PURE.
+    Not enough: the word «visa» or «work permit» alone, «H-1B», «work authorization required»."""
+    return bool(_VISA_SPONSORSHIP_RE.search(text or ""))
+
+
 def confirm_relocation(facts: GeoFacts, text: Optional[str]) -> GeoFacts:
-    """The facts with a relocation / visa «offered» removed when the text has no word about it. PURE.
-    A denial is left as it is."""
-    if mentions_relocation(text):
-        return facts
+    """The facts with a relocation / visa «offered» removed when the text does not back it. PURE.
+    A relocation claim needs any word about relocation or a visa (``mentions_relocation``); a visa claim
+    needs a phrase of help (``mentions_visa_sponsorship``). A denial is left as it is."""
+    relocation_backed = mentions_relocation(text)
+    visa_backed = mentions_visa_sponsorship(text)
     return replace(
         facts,
-        relocation_offered=None if facts.relocation_offered is True else facts.relocation_offered,
-        visa_sponsorship=None if facts.visa_sponsorship == "offered" else facts.visa_sponsorship,
+        relocation_offered=None if facts.relocation_offered is True and not relocation_backed
+        else facts.relocation_offered,
+        visa_sponsorship=None if facts.visa_sponsorship == "offered" and not visa_backed
+        else facts.visa_sponsorship,
     )
 
 
