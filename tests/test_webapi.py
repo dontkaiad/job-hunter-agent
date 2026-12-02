@@ -10,6 +10,7 @@ itself is verified to never write.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,7 +56,7 @@ def _extracted(**over) -> str:
     return json.dumps(base, ensure_ascii=False)
 
 
-def _seed(conn, *, state, score=None, extracted=None, channel="ch", link="http://t.me/x/1"):
+def _seed(conn, *, state, score=None, extracted=None, channel="ch", link="http://t.me/x/1", posted_at=None):
     """Insert an item then move it to ``state`` with score + extracted_json.
 
     Uses real store functions. Returns the new item id. ``DISCOVERED`` items are
@@ -68,6 +69,7 @@ def _seed(conn, *, state, score=None, extracted=None, channel="ch", link="http:/
         source_channel=channel,
         source_link=link,
         source_message_id=str(_seed.counter),
+        posted_at=posted_at,
     )
     _seed.counter += 1
     if extracted is not None:
@@ -127,7 +129,8 @@ def client_no_fx(conn, auth_conn):
 
 
 def test_pipeline_shape(client, conn):
-    _seed(conn, state=SURFACED, score=85.0, extracted=_extracted())
+    _seed(conn, state=SURFACED, score=85.0, extracted=_extracted(),
+          posted_at=datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc))
     resp = client.get("/api/pipeline")
     assert resp.status_code == 200
     data = resp.json()
@@ -158,7 +161,7 @@ def test_pipeline_shape(client, conn):
     assert isinstance(it["stack"], list)
     assert it["remote"] is True
     assert it["status"] == SURFACED
-    assert isinstance(it["published_at"], str)
+    assert it["published_at"].startswith("2026-11-20T10:00:00")
     # nested salary
     assert set(it["salary"].keys()) == {"min", "max", "currency", "display"}
     assert it["salary"]["min"] == 200000
@@ -791,20 +794,31 @@ def test_pipeline_list_excludes_detail_fields(client, conn):
     assert not leaked, f"Detail-only fields leaked into list response: {leaked}"
 
 
-# --- published_at == created_at (ingestion time) confirmed -------------------
+# --- published_at is the post date (posted_at), never the ingestion time ----------
 
 
-def test_published_at_equals_created_at(client, conn):
-    """published_at in the list endpoint must equal the work_items.created_at column."""
-    item_id = _seed(conn, state=SURFACED, score=80.0, extracted=_extracted())
+def test_published_at_is_the_post_date_not_the_ingestion_time(client, conn):
+    """published_at (list and detail) is work_items.posted_at, not created_at."""
+    item_id = _seed(conn, state=SURFACED, score=80.0, extracted=_extracted(),
+                    posted_at=datetime(2026, 11, 3, 8, 30, tzinfo=timezone.utc))
     row = store.get_item(conn, item_id)
+    assert row.posted_at and row.posted_at != row.created_at
 
     data = client.get("/api/pipeline").json()
     assert len(data) == 1
-    assert data[0]["published_at"] == row.created_at
+    assert data[0]["published_at"] == row.posted_at
 
     detail = client.get(f"/api/items/{item_id}").json()
-    assert detail["published_at"] == row.created_at
+    assert detail["published_at"] == row.posted_at
+
+
+def test_published_at_is_null_when_the_post_date_is_unknown(client, conn):
+    """No posted_at: the API says null (the dashboard shows an em dash), it does NOT fall back to created_at."""
+    item_id = _seed(conn, state=SURFACED, score=80.0, extracted=_extracted())
+    assert store.get_item(conn, item_id).posted_at is None
+
+    assert client.get("/api/pipeline").json()[0]["published_at"] is None
+    assert client.get(f"/api/items/{item_id}").json()["published_at"] is None
 
 
 def test_filter_q_single_space_is_sane(client, conn):

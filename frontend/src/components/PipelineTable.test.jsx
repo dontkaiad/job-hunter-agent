@@ -42,3 +42,21 @@ describe("PipelineTable apply verdict", () => {
     expect(screen.queryByText("нет")).toBeNull();
   });
 });
+
+describe("PipelineTable publication date", () => {
+  afterEach(cleanup);
+
+  it("labels the column «Опубликовано» and shows an em dash when the post date is unknown", () => {
+    const items = [
+      row(1, "yes", { published_at: "2026-11-20T23:30:00+00:00" }),
+      row(2, "yes", { published_at: null }),
+    ];
+    render(<PipelineTable items={items} selectedId={null} onSelect={() => {}} />);
+    expect(screen.getByText("Опубликовано")).toBeDefined();
+    expect(screen.queryByText("Дата")).toBeNull();
+    const rows = screen.getAllByRole("row").slice(1);
+    const dateCell = (r) => r.querySelectorAll("td")[5].textContent;
+    expect(dateCell(rows[0])).toBe("2026-11-20");   // the UTC calendar day of the post
+    expect(dateCell(rows[1])).toBe("—");
+  });
+});

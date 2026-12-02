@@ -20,10 +20,10 @@ Field-mapping notes:
     helpers (``bot._salary_rub``-equivalent logic + ``fx.format_rub``) so the
     dashboard matches the Telegram card exactly. Currency logic is NOT
     reimplemented here.
-  - ``published_at`` == ``work_items.created_at``. NOTE: there is NO per-item
-    publication-date column. ``created_at`` is INGESTION time, not the true
-    post date. Surfacing the true post date would need a schema change and is
-    OUT OF SCOPE for this read-only issue.
+  - ``published_at`` == ``work_items.posted_at``: when the original post was
+    published (stored at ingest). It is ``None`` when unknown (rows ingested
+    before 2026-11-09 have no value) and is NEVER replaced by ``created_at``:
+    that is INGESTION time, and showing it as a publication date was the bug.
 
 processed (разобрано / неразобрано) — JUDGMENT CALL (tweakable):
   processed=false (неразобрано) => state IN {discovered, extracted, scored,
@@ -115,7 +115,7 @@ class PipelineItem(BaseModel):
     remote: Optional[bool] = None
     salary: Salary
     status: str  # = work_items.state
-    published_at: Optional[str] = None  # = created_at (INGESTION time)
+    published_at: Optional[str] = None  # = posted_at (post date; None when unknown), never created_at
     source: Source
     decline_reason: Optional[str] = None  # reason from state_transitions for declined items
     geo_verdict: Optional[str] = None  # eligible | ineligible | unknown | None (guard did not run)
@@ -161,7 +161,7 @@ class ItemDetail(BaseModel):
     research: Optional[object] = None  # dict | str | None
     raw_text: Optional[str] = None
     source: Source
-    published_at: Optional[str] = None  # = created_at (INGESTION time)
+    published_at: Optional[str] = None  # = posted_at (post date; None when unknown), never created_at
     updated_at: Optional[str] = None
     history: List[Transition] = []
     geo_verdict: Optional[str] = None
@@ -512,7 +512,7 @@ def get_pipeline(
                     display=_salary_display(ex, fx),
                 ),
                 status=item.state,
-                published_at=item.created_at,  # INGESTION time (see module docstring)
+                published_at=item.posted_at,  # post date, None when unknown (see module docstring)
                 source=Source(channel=item.source_channel, link=item.source_link),
                 decline_reason=decline_reasons.get(item.id),
                 geo_verdict=item.geo_verdict,
@@ -601,7 +601,7 @@ def _build_item_detail(
         research=research,
         raw_text=item.raw_text,
         source=Source(channel=item.source_channel, link=item.source_link),
-        published_at=item.created_at,  # INGESTION time (see module docstring)
+        published_at=item.posted_at,  # post date, None when unknown (see module docstring)
         updated_at=item.updated_at,
         history=history,
         geo_verdict=item.geo_verdict,

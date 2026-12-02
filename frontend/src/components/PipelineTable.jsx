@@ -20,7 +20,7 @@ export default function PipelineTable({ items, selectedId, onSelect }) {
             <th>Компания</th>
             <th>Стек</th>
             <th>Зарплата</th>
-            <th>Дата</th>
+            <th>Опубликовано</th>
           </tr>
         </thead>
         <tbody>
