@@ -105,6 +105,7 @@ the cost-aware design levers.
   - [0005](docs/CASES/0005-heuristic-vs-model-extract.md) heuristic vs model extract
   - [0006](docs/CASES/0006-golden-set-and-geo-guard.md) golden set (precision / recall of the score) and the geo guard
   - [0007](docs/CASES/0007-judge-model-sonnet-4-6-vs-5-5.md) score judge: Sonnet 4.6 vs 5.5 (a "not worse" check; keep 4.6)
+  - [0008](docs/CASES/0008-haiku-prompt-cache-padding.md) padding the Haiku score prompt to reach the cache floor (cache works, scoring changes; not adopted)
 - `DESIGN.md` / `SCORING.md` — the authoritative low-level spec
 
 ## Quick start
