@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
-import { REJECT_CHIPS } from "../lib.js";
+import { REJECT_CHIPS, workFormatText } from "../lib.js";
 
 // BLIND labelling of the golden set (/label). One card at a time: no score, no
 // rationale, no source. «Подошла бы» / «Не уверена» save at once and move on;
@@ -122,7 +122,7 @@ export default function LabelView() {
             {card.company && <span>{card.company}</span>}
             {card.seniority && <span>{card.seniority}</span>}
             {card.location && <span>{card.location}</span>}
-            {card.remote != null && <span>удалёнка: {card.remote ? "да" : "нет"}</span>}
+            {workFormatText(card.work_format, card.remote) && <span>формат: {workFormatText(card.work_format, card.remote)}</span>}
             {card.relocation != null && <span>релокация: {card.relocation ? "да" : "нет"}</span>}
             {card.salary && <span>{card.salary}</span>}
           </div>

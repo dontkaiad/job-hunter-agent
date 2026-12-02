@@ -146,7 +146,8 @@ _LABELS = {
         "company": "Компания",
         "stack": "Стек",
         "seniority": "Уровень",
-        "remote": "Remote",
+        "remote": "Формат",
+        "hybrid": "Гибрид",
         "salary": "Зарплата",
         "benefits": "Условия",
         "contact": "Контакт",
@@ -162,7 +163,8 @@ _LABELS = {
         "company": "Company",
         "stack": "Stack",
         "seniority": "Level",
-        "remote": "Remote",
+        "remote": "Format",
+        "hybrid": "Hybrid",
         "salary": "Salary",
         "benefits": "Perks",
         "contact": "Contact",
@@ -219,6 +221,19 @@ def _yesno(v: Optional[bool], lang: dict) -> str:
     if v is False:
         return lang["no"]
     return lang["unknown"]
+
+
+def _work_format_text(ex, lang: dict) -> str:
+    """The card's «format» line: «Гибрид» for a hybrid role, otherwise yes / no for remote / office. A card
+    extracted before ``work_format`` existed (or without it) shows the old ``remote`` value. Display only:
+    ``remote`` itself is unchanged (a hybrid role still has it true)."""
+    if ex.work_format == "hybrid":
+        return lang["hybrid"]
+    if ex.work_format == "remote":
+        return lang["yes"]
+    if ex.work_format == "office":
+        return lang["no"]
+    return _yesno(ex.remote, lang)
 
 
 def _salary_text(ex, salary_rub: Optional[float], lang: dict) -> str:
@@ -298,7 +313,7 @@ def render_surfaced(item: store.WorkItem, salary_rub: Optional[float] = None,
         field_lines.append(f"{_b(lang['stack'])}: " + _esc(", ".join(ex.stack)))
     if ex.seniority:
         field_lines.append(f"{_b(lang['seniority'])}: {_esc(ex.seniority)}")
-    field_lines.append(f"{_b(lang['remote'])}: {_esc(_yesno(ex.remote, lang))}")
+    field_lines.append(f"{_b(lang['remote'])}: {_esc(_work_format_text(ex, lang))}")
     field_lines.append(f"{_b(lang['salary'])}: {_esc(_salary_text(ex, salary_rub, lang))}")
     # DISPLAY-ONLY perks/conditions. Omitted entirely when empty. No scoring use.
     if ex.benefits:
