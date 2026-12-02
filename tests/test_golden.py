@@ -139,6 +139,7 @@ def test_card_is_blind():
     c = g.card_payload(sample_id=7, position=3, total=70, wave=1, extracted=ex, text="word " * 400,
                        link="https://acme.io/jobs/1", label="no", chips=["fit"])
     assert set(c) == set(g.CARD_FIELDS)
+    assert "work_format" in c                      # a fact about the vacancy, not about the scorer
     blob = json.dumps(c, ensure_ascii=False)
     for leak in ("91", "secret verdict", "some_channel", "relevance", "Обоснование", "item_id"):
         assert leak not in blob

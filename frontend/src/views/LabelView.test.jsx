@@ -30,6 +30,19 @@ describe("LabelView (blind labelling)", () => {
     for (const leak of ["score", "обоснование", "канал", "source"]) expect(text).not.toContain(leak);
   });
 
+  it("shows «формат» from work_format: hybrid, and the old remote value without it", async () => {
+    api.goldenNext.mockResolvedValue({ card: card(1, 1, { work_format: "hybrid", remote: true }), progress: progress(0) });
+    const { container, unmount } = render(<LabelView />);
+    await screen.findByText("Role 1");
+    expect(container.textContent).toContain("формат: Гибрид");
+    expect(container.textContent).not.toContain("удалёнка");
+    unmount();
+    api.goldenNext.mockResolvedValue({ card: card(2, 1, { remote: false }), progress: progress(0) });
+    const second = render(<LabelView />);
+    await screen.findByText("Role 2");
+    expect(second.container.textContent).toContain("формат: нет");
+  });
+
   it("«Подошла бы» saves at once and moves to the next card", async () => {
     api.goldenNext
       .mockResolvedValueOnce({ card: card(1, 1), progress: progress(0) })

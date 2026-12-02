@@ -113,6 +113,7 @@ class PipelineItem(BaseModel):
     role: Optional[str] = None  # = ExtractResult.title
     stack: List[str] = []
     remote: Optional[bool] = None
+    work_format: Optional[str] = None  # office | hybrid | remote; None on old extractions
     salary: Salary
     status: str  # = work_items.state
     published_at: Optional[str] = None  # = posted_at (post date; None when unknown), never created_at
@@ -147,6 +148,7 @@ class ItemDetail(BaseModel):
     seniority: Optional[str] = None
     salary: Salary
     remote: Optional[bool] = None
+    work_format: Optional[str] = None  # office | hybrid | remote; None on old extractions
     relocation: Optional[bool] = None
     location: Optional[str] = None
     contact_type: Optional[str] = None
@@ -505,6 +507,7 @@ def get_pipeline(
                 role=ex.title or None,
                 stack=ex.stack,
                 remote=ex.remote,
+                work_format=ex.work_format,
                 salary=Salary(
                     min=ex.salary_min,
                     max=ex.salary_max,
@@ -588,6 +591,7 @@ def _build_item_detail(
             display=_salary_display(ex, fx),
         ),
         remote=ex.remote,
+        work_format=ex.work_format,
         relocation=ex.relocation,
         location=ex.location,
         contact_type=ex.contact_type,

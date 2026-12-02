@@ -417,7 +417,7 @@ def pr_curve(labels: Sequence[Dict[str, Any]], band_sizes: Dict[str, int],
 # The ONLY fields a labelling card may carry. No score, rationale, state, source/channel,
 # item id or history: the label must not be able to depend on what the scorer said.
 CARD_FIELDS = ("sample_id", "position", "total", "wave", "title", "company", "seniority", "stack",
-               "location", "remote", "relocation", "salary", "snippet", "link", "label", "chips")
+               "location", "remote", "work_format", "relocation", "salary", "snippet", "link", "label", "chips")
 
 
 # A card shows the WHOLE vacancy text (it used to be cut at 600 characters and its line breaks
@@ -453,6 +453,7 @@ def card_payload(*, sample_id: int, position: int, total: int, wave: int, extrac
         "sample_id": sample_id, "position": position, "total": total, "wave": wave,
         "title": ex.get("title"), "company": ex.get("company"), "seniority": ex.get("seniority"),
         "stack": ex.get("stack") or [], "location": ex.get("location"), "remote": ex.get("remote"),
+        "work_format": ex.get("work_format"),
         "relocation": ex.get("relocation"), "salary": sal,
         "snippet": snippet,
         "link": link, "label": label, "chips": chips or [],

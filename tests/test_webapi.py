@@ -143,6 +143,7 @@ def test_pipeline_shape(client, conn):
         "role",
         "stack",
         "remote",
+        "work_format",
         "salary",
         "status",
         "published_at",
@@ -819,6 +820,31 @@ def test_published_at_is_null_when_the_post_date_is_unknown(client, conn):
 
     assert client.get("/api/pipeline").json()[0]["published_at"] is None
     assert client.get(f"/api/items/{item_id}").json()["published_at"] is None
+
+
+# --- work_format in the list and the detail --------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["hybrid", "remote", "office"])
+def test_work_format_is_in_the_list_and_the_detail(client, conn, value):
+    item_id = _seed(conn, state=SURFACED, score=80.0, extracted=_extracted(work_format=value))
+    assert client.get("/api/pipeline").json()[0]["work_format"] == value
+    assert client.get(f"/api/items/{item_id}").json()["work_format"] == value
+
+
+def test_work_format_is_null_on_an_old_extraction_and_remote_is_unchanged(client, conn):
+    item_id = _seed(conn, state=SURFACED, score=80.0, extracted=_extracted())
+    row = client.get("/api/pipeline").json()[0]
+    assert row["work_format"] is None and row["remote"] is True
+    assert client.get(f"/api/items/{item_id}").json()["work_format"] is None
+
+
+def test_a_hybrid_role_keeps_remote_true_and_the_remote_filter_unchanged(client, conn):
+    """The display shows «Гибрид», the stored remote flag and the Remote filter do not move."""
+    _seed(conn, state=SURFACED, score=80.0, extracted=_extracted(work_format="hybrid", remote=True))
+    _seed(conn, state=SURFACED, score=70.0, extracted=_extracted(work_format="office", remote=False), link="http://t.me/x/2")
+    rows = client.get("/api/pipeline", params={"remote": "true"}).json()
+    assert [r["work_format"] for r in rows] == ["hybrid"] and rows[0]["remote"] is True
 
 
 def test_filter_q_single_space_is_sane(client, conn):

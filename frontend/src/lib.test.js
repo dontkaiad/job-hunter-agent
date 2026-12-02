@@ -7,6 +7,7 @@ import {
   laneForStatus,
   actionsForStatus,
   LANES,
+  workFormatText,
 } from "./lib.js";
 import { pipelineQuery, api, ApiError } from "./api.js";
 
@@ -303,5 +304,21 @@ describe("api.js 409 does NOT redirect (surfaces to caller)", () => {
 
     if (orig) Object.defineProperty(globalThis, "location", orig);
     vi.restoreAllMocks();
+  });
+});
+
+describe("workFormatText", () => {
+  it("says «Гибрид» for hybrid even though a hybrid role has remote = true", () => {
+    expect(workFormatText("hybrid", true)).toBe("Гибрид");
+  });
+  it("remote -> да, office -> нет (work_format wins over the old flag)", () => {
+    expect(workFormatText("remote", true)).toBe("да");
+    expect(workFormatText("office", false)).toBe("нет");
+    expect(workFormatText("office", true)).toBe("нет");
+  });
+  it("an old card without work_format shows the old remote value", () => {
+    expect(workFormatText(null, true)).toBe("да");
+    expect(workFormatText(undefined, false)).toBe("нет");
+    expect(workFormatText(null, null)).toBeNull();
   });
 });

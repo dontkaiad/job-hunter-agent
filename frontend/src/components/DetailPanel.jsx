@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { api } from "../api.js";
-import { actionsForStatus, REJECT_CHIPS, salaryText, VERDICT_LABELS } from "../lib.js";
+import { actionsForStatus, REJECT_CHIPS, salaryText, VERDICT_LABELS, workFormatText } from "../lib.js";
 
 // Side panel showing one item's full detail (GET /api/items/:id) plus the
 // per-state action buttons (POST /api/items/:id/<action>). On a successful
@@ -140,10 +140,7 @@ export default function DetailPanel({ itemId, onClose, onUpdated }) {
           />
           <DetailField label="Грейд" value={detail.seniority} />
           <DetailField label="Зарплата" value={salaryText(detail.salary)} />
-          <DetailField
-            label="Удалёнка"
-            value={fmtBool(detail.remote)}
-          />
+          <FormatField detail={detail} />
           <DetailField label="Релокация" value={fmtBool(detail.relocation)} />
           <DetailField label="Локация" value={detail.location} />
           <DetailField
@@ -206,6 +203,10 @@ export default function DetailPanel({ itemId, onClose, onUpdated }) {
       )}
     </aside>
   );
+}
+
+export function FormatField({ detail }) {
+  return <DetailField label="Формат" value={workFormatText(detail.work_format, detail.remote)} />;
 }
 
 function fmtBool(v) {

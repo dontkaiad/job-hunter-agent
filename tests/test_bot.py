@@ -3,6 +3,8 @@
 import asyncio
 import json
 
+import pytest
+
 from job_hunter import bot, pipeline, store
 from job_hunter.config import Config
 from job_hunter.pipeline import Deps
@@ -1971,3 +1973,35 @@ def test_borderline_band_follows_the_configured_threshold(conn, deps):
                                   allowed_user_ids={ALLOWED_UID}, surface_threshold=50), conn, deps)
     assert (b50.BORDERLINE_MIN, b50.BORDERLINE_MAX) == (40.0, 50.0)
     assert Config().surface_threshold == 50
+
+
+# --- the «Формат» line: «Гибрид» for hybrid, yes / no for remote / office, the old remote otherwise -----------
+
+
+def _card_text(conn, title="AI инженер", **fields):
+    _card_text.n = getattr(_card_text, "n", 0) + 1
+    item_id = store.insert_item(conn, raw_text="x", source_channel="@c", source_message_id=f"fmt{_card_text.n}")
+    ex = {"title": title, "stack": ["python"], "reasons": ["r"], **fields}
+    store.update_state(conn, item_id, "extracted", from_state="discovered", kind="deterministic", actor="system",
+                       extracted_json=json.dumps(ex), relevance_score=72.0)
+    return bot.render_surfaced(store.get_item(conn, item_id), salary_rub=None)
+
+
+@pytest.mark.parametrize("fields,shown", [
+    ({"work_format": "hybrid", "remote": True}, "Гибрид"),     # a hybrid role has remote = true: still «Гибрид»
+    ({"work_format": "remote", "remote": True}, "да"),
+    ({"work_format": "office", "remote": False}, "нет"),
+    ({"work_format": "office", "remote": True}, "нет"),        # work_format wins over the old flag
+    ({"remote": True}, "да"),                                  # old extraction: the remote value as before
+    ({"remote": False}, "нет"),
+    ({}, "?"),
+])
+def test_the_format_line(conn, fields, shown):
+    text = _card_text(conn, **fields)
+    assert f"<b>Формат</b>: {shown}" in text
+    assert "Remote" not in text and "Удалёнка" not in text
+
+
+def test_the_format_line_in_english(conn):
+    assert "<b>Format</b>: Hybrid" in _card_text(conn, title="AI Eng", work_format="hybrid", remote=True)
+    assert "<b>Format</b>: yes" in _card_text(conn, title="AI Eng", remote=True)
