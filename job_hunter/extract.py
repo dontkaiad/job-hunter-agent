@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import List, Optional, Tuple
 
+from . import geo
 from .schema_extract import ExtractResult, from_dict
 
 # --- Stack / keyword vocabulary ---------------------------------------------
@@ -747,5 +748,11 @@ def reconcile(
         d["location"] = loc
     elif not d.get("location") and h_hybrid:
         d["location"] = _HYBRID_TAG
+
+    # --- visa sponsorship: the model's «true» needs a phrase of help in the text ------------
+    # «H-1B transfers considered» or «work authorization required» is a condition, not an offer. The
+    # answer becomes UNKNOWN (null), never «no visa»: only the post can deny it.
+    if d.get("visa_sponsorship_explicit") is True and not geo.mentions_visa_sponsorship(text):
+        d["visa_sponsorship_explicit"] = None
 
     return from_dict(d)
