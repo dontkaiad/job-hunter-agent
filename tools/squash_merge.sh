@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Guarded local squash of a pull request into main.
+# Guarded local squash of a pull request into main. A developer tool: it lives outside scripts/ because everything
+# tracked in scripts/ must be allowlisted into the Docker image (tests/test_docker_context.py), and this is not for the image.
 #
-#   scripts/squash_merge.sh [--dry-run] [--no-wait-deploy] PR_NUMBER "commit subject" ["commit body"]
+#   tools/squash_merge.sh [--dry-run] [--no-wait-deploy] PR_NUMBER "commit subject" ["commit body"]
 #
 # This is THE way a PR is merged (CLAUDE.md, "How a pull request is merged"). It refuses, with a message, when:
 #   - the author identity is not exactly `Kai Lark <noreply@heylark.dev>` (author AND committer);
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 PR="${1:-}"; SUBJECT="${2:-}"; BODY="${3:-}"
-[ -n "$PR" ] && [ -n "$SUBJECT" ] || stop 'usage: scripts/squash_merge.sh [--dry-run] [--no-wait-deploy] PR_NUMBER "subject" ["body"]'
+[ -n "$PR" ] && [ -n "$SUBJECT" ] || stop 'usage: tools/squash_merge.sh [--dry-run] [--no-wait-deploy] PR_NUMBER "subject" ["body"]'
 case "$PR" in *[!0-9]*) stop "PR number must be digits, got '$PR'" ;; esac
 
 field() { python3 -c 'import json,sys; v=json.load(sys.stdin).get(sys.argv[1]); print("" if v is None else v)' "$1"; }

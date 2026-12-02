@@ -1,4 +1,4 @@
-"""scripts/squash_merge.sh: the merge refuses unless CI finished with success, and what it does when it does merge.
+"""tools/squash_merge.sh: the merge refuses unless CI finished with success, and what it does when it does merge.
 
 A fake `gh` (a shell stub driven by files) stands in for GitHub; git is real, with a local bare repository as
 `origin`. Nothing here touches the network or the real repository.
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "scripts" / "squash_merge.sh"
+SCRIPT = ROOT / "tools" / "squash_merge.sh"
 IDENT = {"GIT_AUTHOR_NAME": "Kai Lark", "GIT_AUTHOR_EMAIL": "noreply@heylark.dev",
          "GIT_COMMITTER_NAME": "Kai Lark", "GIT_COMMITTER_EMAIL": "noreply@heylark.dev"}
 

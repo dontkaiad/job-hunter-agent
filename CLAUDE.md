@@ -51,15 +51,15 @@ This repository is public.
 - No `Co-Authored-By` trailer and no «Generated with Claude Code» line in commits or PR descriptions.
 - Git history is not rewritten.
 - Before committing, `git var GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT` must show exactly that author. The `GIT_AUTHOR_*` / `GIT_COMMITTER_*` environment variables beat `git config`, so they count too.
-- Squash a PR locally, with `scripts/squash_merge.sh` (see «How a pull request is merged»). The GitHub merge button takes the author address from the account settings, not from this rule.
+- Squash a PR locally, with `tools/squash_merge.sh` (see «How a pull request is merged»). The GitHub merge button takes the author address from the account settings, not from this rule.
 
 ## Who merges a pull request
 
 **The assistant (Claude Code) merges it itself** when all of this holds:
 
-- CI is green and there are no conflicts (`scripts/squash_merge.sh` waits for the checks and stops unless every one is a success);
+- CI is green and there are no conflicts (`tools/squash_merge.sh` waits for the checks and stops unless every one is a success);
 - squash, author `Kai Lark <noreply@heylark.dev>`, no `Co-Authored-By` and no «Generated with» line, with
-  `scripts/squash_merge.sh`: a merge made on GitHub takes the author address from the account settings;
+  `tools/squash_merge.sh`: a merge made on GitHub takes the author address from the account settings;
 - after the deploy, a read-only check: containers healthy, no errors, no `PROFILE INCOMPLETE`.
 
 **Merge only after Kai's explicit ok** when the PR:
@@ -75,7 +75,7 @@ In doubt about which group a PR belongs to, wait for the ok.
 The rule above says *when* the assistant may merge. This is *how*, and it is enforced by a script, not by remembering:
 
 ```sh
-scripts/squash_merge.sh [--dry-run] PR_NUMBER "subject" ["body"]
+tools/squash_merge.sh [--dry-run] PR_NUMBER "subject" ["body"]
 ```
 
 A merge is made only with this script. No `gh pr merge`, no hand-made `git merge` or `git push` to `main`.
