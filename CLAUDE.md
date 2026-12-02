@@ -51,16 +51,15 @@ This repository is public.
 - No `Co-Authored-By` trailer and no «Generated with Claude Code» line in commits or PR descriptions.
 - Git history is not rewritten.
 - Before committing, `git var GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT` must show exactly that author. The `GIT_AUTHOR_*` / `GIT_COMMITTER_*` environment variables beat `git config`, so they count too.
-- Squash a PR locally (`git merge --squash` on a detached `origin/main`, push to `main`, close the PR with the commit hash). The GitHub merge button takes the author address from the account settings, not from this rule.
+- Squash a PR locally, with `tools/squash_merge.sh` (see «How a pull request is merged»). The GitHub merge button takes the author address from the account settings, not from this rule.
 
 ## Who merges a pull request
 
 **The assistant (Claude Code) merges it itself** when all of this holds:
 
-- CI is green and there are no conflicts;
-- squash, author `Kai Lark <noreply@heylark.dev>`, no `Co-Authored-By` and no «Generated with» line. Squash locally
-  (`git merge --squash`) and push to `main`, then close the PR with the commit hash: a merge made on
-  GitHub takes the author address from the account settings;
+- CI is green and there are no conflicts (`tools/squash_merge.sh` waits for the checks and stops unless every one is a success);
+- squash, author `Kai Lark <noreply@heylark.dev>`, no `Co-Authored-By` and no «Generated with» line, with
+  `tools/squash_merge.sh`: a merge made on GitHub takes the author address from the account settings;
 - after the deploy, a read-only check: containers healthy, no errors, no `PROFILE INCOMPLETE`.
 
 **Merge only after Kai's explicit ok** when the PR:
@@ -70,4 +69,32 @@ This repository is public.
 - involves paid calls, deleting data, secrets, a force-push or a history rewrite.
 
 In doubt about which group a PR belongs to, wait for the ok.
+
+## How a pull request is merged
+
+The rule above says *when* the assistant may merge. This is *how*, and it is enforced by a script, not by remembering:
+
+```sh
+tools/squash_merge.sh [--dry-run] PR_NUMBER "subject" ["body"]
+```
+
+A merge is made only with this script. No `gh pr merge`, no hand-made `git merge` or `git push` to `main`.
+
+1. **It waits for CI.** `gh pr checks --watch` runs until the checks finish. Then the script reads the result itself:
+   every check must be `SUCCESS`. A failed, cancelled, skipped or pending check, a PR with no checks at all, and new
+   commits pushed to the PR during the wait (the checks would not cover the head) all **stop the merge**.
+2. **It stops with a message.** A stop prints `STOP: <reason>` and `Nothing was merged`, exits with code 1, and pushes
+   nothing. The assistant passes that message to the owner as it is and does not look for a way around it: a red check
+   is fixed in the PR, a missing one is added, then the script is run again.
+3. **It checks the rest of the rule:** the identity of author and committer is exactly `Kai Lark <noreply@heylark.dev>`
+   (environment variables included); the PR is open, not a draft, targets `main`, has no conflicts; the message has no
+   `Co-Authored-By`, no «Generated with», and no keyword that closes an issue (`closes #N`, `fixes #N`, `resolves #N`).
+4. **It squashes in a throwaway worktree** from `origin/main`, so the caller's working tree is never touched, commits
+   with the subject and `(#N)`, pushes without force, closes the PR with the commit hash, and waits for the `Deploy`
+   run of that commit. A merge whose deploy is not a success ends with a warning and exit code 2.
+5. **What it never does:** close, edit or comment on an issue. Closing an issue is the owner's decision.
+
+`--dry-run` runs every check, including the wait for CI, and stops before the squash. After the deploy the read-only
+check from the rule above still applies (containers healthy, no errors, no `PROFILE INCOMPLETE`). The script is covered
+by `tests/test_squash_merge_script.py`, which runs it against a fake `gh` and a local `origin`.
 
