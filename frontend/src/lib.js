@@ -88,8 +88,6 @@ export const LANES = [
   { key: "declined", title: "Отклонено" },
 ];
 
-// Apply verdict (job_hunter/verdict.py): computed by the server, only for cards awaiting a decision;
-// the server also sends them already ordered (yes, maybe, no, by score inside a group).
 // The «Формат» line of a vacancy: «Гибрид» for a hybrid role, «да» for remote, «нет» for office. A card
 // without work_format (an old extraction) shows the old remote value. Display only: the Remote filter and
 // the stored remote flag are unchanged (a hybrid role still has remote = true).
@@ -101,6 +99,8 @@ export function workFormatText(workFormat, remote) {
   return remote ? "да" : "нет";
 }
 
+// Apply verdict (job_hunter/verdict.py): computed by the server, only for cards awaiting a decision;
+// the server also sends them already ordered (yes, maybe, no, by score inside a group).
 export const VERDICT_LABELS = { yes: "да", maybe: "под вопросом", no: "нет" };
 
 // Reason chips offered on «Отклонить» (codes match job_hunter/skip_reasons.py).
