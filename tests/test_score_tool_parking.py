@@ -151,9 +151,9 @@ def test_parked_item_is_unparked_once_scored(conn, fake_fx):
     assert it.state != EXTRACTED and it.defer_reason is None
 
 
-# --- prose refusals / random refusal on a long text (id 11009) --------------
+# --- prose refusals / random refusal on a long text --------------------------
 
-@pytest.mark.parametrize("case", FIX["refusals"], ids=lambda c: str(c["id"]))
+@pytest.mark.parametrize("case", FIX["refusals"], ids=lambda c: f"case{c['case']}")
 def test_prose_refusal_is_still_a_parse_error_on_text_path(case):
     """Legacy text parser: prose can never become a score (and never a fake 0)."""
     with pytest.raises(ValueError):
@@ -161,7 +161,7 @@ def test_prose_refusal_is_still_a_parse_error_on_text_path(case):
 
 
 def test_tool_path_without_tool_block_is_a_counted_parse_failure(conn, fake_fx):
-    """Long real text (like 11009), transport returns no tool_use -> real failure:
+    """A long real text, transport returns no tool_use -> real failure:
     attempt spent, kept, red-alert bucket 'parse'."""
     client = ToolLLM(ValueError("no tool_use block in response (stop_reason=end_turn)"))
     deps = _deps(client, fake_fx)
