@@ -2,17 +2,25 @@
 
 A card id (a ``work_items.id``, a sample id) points to a real posting in the private database. CLAUDE.md
 («No card ids in public scripts and baselines») says where ids may live: arguments, queries, ``*.local.json``,
-the terminal. This test closes the gap for the three places they leaked before: ``evals/results/``, ``docs/``
-and ``scripts/``. Every tracked text file there is read; the detector is PURE and has its own tests on made-up
+the terminal. This test closes the gap for the places they leaked before: ``evals/results/``, ``evals/synthetic/``, ``docs/``,
+``scripts/`` and ``tests/``. Every tracked text file there is read; the detector is PURE and has its own tests on made-up
 numbers, so no real id is needed anywhere.
 
 What counts as an id here is deliberately narrow (a card id is 5 digits or more today):
   1. a key or a word for an id followed by such a number:  "id": 98765   item_id=98765   --ids 98765 98766
      IDS = [98765, ...]   ids 98765, 98766
   2. three or more such numbers in a row:  98765 98766 98767  /  98765, 98766, 98767
+Two kinds of id are NOT card ids and are let through (the tests need them):
+  - a key whose last word before ``_id`` / ``_ids`` names another entity: actor, user, superuser, tg,
+    telegram, chat, owner (``TEST_SUPERUSER_ID = ...``, ``superuser_ids={...}``, ``actor_id=...``, ``tg_id = ...``);
+    ``user_item_id`` is still a card id, since the word right before ``_id`` is ``item``;
+  - a placeholder: 6 or more digits that are all the same digit (a made-up «non-existent» id). 5 digits are
+    NOT let through: a real card id can be 11111.
+This file itself holds made-up ids as examples and is the one file left out of the scan.
+
 What it does NOT catch: a lone 5-digit number with no word for an id next to it, an id written with a
-separator («98 765»), an id of 4 digits or fewer, an id spelled in words, and any other file or folder
-(tests, ``evals/synthetic``, root documents). It is a net for the usual leak, not a proof.
+separator («98 765»), an id of 4 digits or fewer, an id spelled in words, a phrase like «id range (N-N)», and
+any other file or folder (root documents, code). It is a net for the usual leak, not a proof.
 """
 from __future__ import annotations
 
@@ -22,24 +30,35 @@ from pathlib import Path
 from typing import List, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
-SCOPE = ("evals/results/", "docs/", "scripts/")
+SCOPE = ("evals/results/", "evals/synthetic/", "docs/", "scripts/", "tests/")
+SELF = "tests/test_no_card_ids_in_public_files.py"
+NON_CARD_ENTITIES = frozenset({"actor", "user", "superuser", "tg", "telegram", "chat", "owner"})
 TEXT_SUFFIXES = {".json", ".md", ".py", ".sh", ".txt", ".yaml", ".yml", ".sql"}
 
 # A number that is a whole token: not inside a longer word or hex run, not a decimal part, not a
 # thousands-grouped amount («12,345»), not a date or a range piece («2026-12-03», «10000-20000»).
 _NUM = r"(?<![\w.,-])\d{5,}(?!\w|[.,]\d|-\d)"
 # «id», «ids», «item_id», «--ids»; not «valid», «provides», «uid».
-_ID_WORD = r"(?<![A-Za-z0-9])(?:ids?|[a-z]+_ids?|--ids?)(?![A-Za-z0-9])"
+_ID_WORD = r"(?<![A-Za-z0-9])(?P<word>(?:[A-Za-z0-9]+_)*ids?|--ids?)(?![A-Za-z0-9])"
 _AFTER_WORD = r"[\"'`]?\s*(?:[:=]\s*)?[\[({]?\s*[\"']?"
-KEYED = re.compile(_ID_WORD + _AFTER_WORD + _NUM, re.I)
+KEYED = re.compile(_ID_WORD + _AFTER_WORD + r"(?P<num>" + _NUM + ")", re.I)
 LISTED = re.compile(_NUM + r"(?:\s*[,\s]\s*" + _NUM + r"){2,}")
+
+
+def _not_a_card_id(match: "re.Match[str]") -> bool:
+    """A key for another entity (``actor_id``, ``superuser_ids``) or a placeholder number. PURE."""
+    pieces = match.group("word").lower().split("_")
+    if len(pieces) >= 2 and pieces[-2] in NON_CARD_ENTITIES:
+        return True
+    num = match.group("num")
+    return len(num) >= 6 and len(set(num)) == 1
 
 
 def find_card_ids(text: str) -> List[Tuple[int, str]]:
     """(line number, kind) of every place in ``text`` that looks like a card id. PURE."""
     found: List[Tuple[int, str]] = []
     for number, line in enumerate(text.splitlines(), 1):
-        if KEYED.search(line):
+        if any(not _not_a_card_id(m) for m in KEYED.finditer(line)):
             found.append((number, "id word + number"))
         elif LISTED.search(line):
             found.append((number, "list of 5+ digit numbers"))
@@ -48,7 +67,7 @@ def find_card_ids(text: str) -> List[Tuple[int, str]]:
 
 def _tracked_files() -> List[str]:
     out = subprocess.run(["git", "ls-files", *SCOPE], cwd=ROOT, check=True, capture_output=True, text=True).stdout
-    return [p for p in out.splitlines() if Path(p).suffix in TEXT_SUFFIXES]
+    return [p for p in out.splitlines() if Path(p).suffix in TEXT_SUFFIXES and p != SELF]
 
 
 def test_no_card_ids_in_results_docs_and_scripts():
@@ -112,6 +131,34 @@ def test_the_detector_finds_a_card_id(text):
 ])
 def test_the_detector_leaves_ordinary_numbers_alone(text):
     assert find_card_ids(text) == [], text
+
+
+@pytest.mark.parametrize("text", [
+    "TEST_SUPERUSER_ID = 111111111",
+    "authorize(conn, 222222222, 'app', superuser_ids={222222222})",
+    "tg_id = 12345",
+    "telegram_user_id: 987654321",
+    "actor_id=123456",
+    "owner_id = 98765",
+    "chat_id: 98765",
+    "# ID 999999 does not exist",
+    '"id": 555555',
+    "item_id = 7777777",
+])
+def test_ids_of_other_entities_and_placeholders_are_let_through(text):
+    assert find_card_ids(text) == [], text
+
+
+@pytest.mark.parametrize("text", [
+    "user_item_id = 98765",                 # the word right before _id is «item»: a card
+    "superuser_card_id: 98765",
+    '"id": 11111',                          # five identical digits: a real card id can look like this
+    "id 123456",
+    "ids = [98765, 111111]",                # one real-looking id among placeholders still counts
+    "actor_id=111111, item_id=98765",       # an exempt key does not hide a card id on the same line
+])
+def test_the_exemptions_do_not_hide_a_card_id(text):
+    assert find_card_ids(text), text
 
 
 def test_a_leak_report_names_the_line_not_the_number():
