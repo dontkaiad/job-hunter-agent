@@ -1,11 +1,11 @@
 {
-  "_note": "Output of the script, run on production (read-only DB, paid API) on 2026-11-01 at commit 49b4733; aggregates only. No hand-edited numbers. 'default' = no temperature sent (API default 1.0); 't0' = temperature 0. Haiku and Sonnet are separate rows. 'stored' = score in the DB at run time; ids are internal work_item ids.",
+  "_note": "Output of the script, run on production (read-only DB, paid API) on 2026-11-01 at commit 49b4733; aggregates only. No hand-edited numbers. 'default' = no temperature sent (API default 1.0); 't0' = temperature 0. Haiku and Sonnet are separate rows. 'stored' = score in the DB at run time; 'case' numbers the vacancies in the order they were given (card ids are not kept in this public repository).",
   "runs_per_cell": 5,
   "vacancies": 3,
   "rows": [
     {
       "model": "claude-haiku-4-5",
-      "id": 10671,
+      "case": 1,
       "stored": 28.0,
       "default": {
         "scores": [
@@ -36,7 +36,7 @@
     },
     {
       "model": "claude-haiku-4-5",
-      "id": 11097,
+      "case": 2,
       "stored": 58.0,
       "default": {
         "scores": [
@@ -67,7 +67,7 @@
     },
     {
       "model": "claude-haiku-4-5",
-      "id": 11197,
+      "case": 3,
       "stored": 78.0,
       "default": {
         "scores": [
@@ -98,7 +98,7 @@
     },
     {
       "model": "claude-sonnet-4-6",
-      "id": 10671,
+      "case": 1,
       "stored": 28.0,
       "default": {
         "scores": [
@@ -129,7 +129,7 @@
     },
     {
       "model": "claude-sonnet-4-6",
-      "id": 11097,
+      "case": 2,
       "stored": 58.0,
       "default": {
         "scores": [
@@ -160,7 +160,7 @@
     },
     {
       "model": "claude-sonnet-4-6",
-      "id": 11197,
+      "case": 3,
       "stored": 78.0,
       "default": {
         "scores": [

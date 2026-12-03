@@ -7,7 +7,7 @@ both scoring models, and report min / max / range per cell. No DB writes.
 
   offline -- harness check on a scripted fake client (no API, no network): spread
              maths + a regression guard that production scoring pins temperature=0.
-  run     -- live: python -m evals.score_stability_eval run --ids 10671 11097 11197 --max-usd 1.0
+  run     -- live: python -m evals.score_stability_eval run --ids <id> <id> <id> --max-usd 1.0
              Prints a cost estimate and stops; add --confirm to spend (hard stop at
              --max-usd). Reads the vacancies from the DB (read-only), calls the API
              (60 calls for 3 vacancies x 5 runs x 2 models x 2 conditions).
@@ -31,8 +31,10 @@ def measure(score_once, conditions, models, items, runs: int) -> List[Dict[str, 
     """score_once(model, item, temperature) -> int. Pure orchestration."""
     rows = []
     for model in models:
-        for item in items:
-            row: Dict[str, Any] = {"model": model, "id": item["id"],
+        for case, item in enumerate(items, 1):
+            # a case NUMBER (the order of the vacancies on the command line), never the card id:
+            # a saved result goes into the public repository
+            row: Dict[str, Any] = {"model": model, "case": case,
                                    "stored": item.get("relevance_score")}
             for label, temp in conditions:
                 scores = []

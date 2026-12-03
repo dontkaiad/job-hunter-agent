@@ -48,8 +48,8 @@ by a low score.
 - **What was measured:** whether re-extracting with the model changes the verdict
   (< 25 delete / 25–59 keep / ≥ 60 surface) for vacancies the heuristic path had
   scored under the cut.
-- **Sample:** every `eval_shadow` row of kind `score` whose original id lies in the
-  cohort's id range (11505–12191): **n = 21**, all with a stored text and an original
+- **Sample:** every `eval_shadow` row of kind `score` that belongs to the
+  cohort: **n = 21**, all with a stored text and an original
   score under 25. This is a read-only check: nothing was written to `work_items`.
 - **How:** model extract (`llm_extract` + the deterministic `reconcile` pass, as in
   production), then the production scoring route (Haiku first pass, temperature 0,
