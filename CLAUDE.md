@@ -45,6 +45,28 @@ This repository is public.
 - A script that saves a result anonymises the names itself (`evals/common.anonymize_hosts`). Fixing
   the file by hand after a run does not count: the next run would bring them back.
 
+## Personal wording: the hash guard
+
+`tests/test_needle_hashes.py` fails the build when a personal term appears in a public file. The terms
+themselves are never stored: `tests/_needle_hashes.json` holds SHA-256 hashes of 1-3 word n-grams.
+
+- When a new personal wording shows up (a name, an employer, a place, a distinctive phrase of the profile),
+  add it to the maintainer's gitignored `tests/_personal_needles.local.py` AND its hash to
+  `tests/_needle_hashes.json`. The hash is of the normalised form (lowercase, tokens as in `_norm_tokens`,
+  joined by one space).
+- Never write the term itself into a commit message, a PR, an issue or the JSON note.
+- A passing guard on a clean checkout proves nothing about a term that is not on the list: the list is
+  only as good as it is kept.
+
+## No card ids in public scripts and baselines
+
+A card id (a `work_items.id`, a sample id, a Telegram message id) points to a real posting. In this
+public repository:
+
+- a one-off script takes ids as arguments or selects them by a query; no hard-coded id lists;
+- a baseline, a result file or a write-up holds aggregates or anonymised rows, no card ids;
+- the real ids stay in `*.local.json` files or in the terminal.
+
 ## Commit author
 
 - Every commit and every squash is authored and committed by `Kai Lark <noreply@heylark.dev>`. No other address, no personal mailbox.

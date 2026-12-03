@@ -8,7 +8,7 @@ text -> regex JSON extraction) with the production TOOL path (forced tool_choice
              the text parser; (b) the saved, truncated prose refusals of the
              2026-11-01 incident all raise on the text path; (c) the tool path
              parks insufficient_content / null score instead of failing.
-  run     -- live: python -m evals.parse_robustness_eval run --ids 11009 11063 ...
+  run     -- live: python -m evals.parse_robustness_eval run --ids <id> <id> ...
              Replays the given vacancies through both paths (read-only DB, ~2 API
              calls per vacancy, Haiku, ~$0.03 for 12). Prints counts by break type.
 
