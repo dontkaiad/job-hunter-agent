@@ -15,6 +15,7 @@ The profile is deliberately incomplete and is not a measure of the candidate's s
 
 from __future__ import annotations
 
+import collections
 import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -22,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 REQUIRED, OPTIONAL, UNKNOWN = "required", "optional", "unknown"
 STATED, PARTIAL, NOT_STATED, UNCHECKED = "stated", "partial", "not_stated", "unchecked"
 _PLUS, _OTHER, _DUTIES = "plus", "other", "duties"          # heading kinds, besides REQUIRED
+_WISH = "wish"                                               # «our wishes for candidates»: asked for, not demanded
 
 MIN_QUOTE_CHARS = 8          # shorter than this matches too many places
 MAX_QUOTE_SHOWN = 160
@@ -39,10 +41,12 @@ _HEADINGS: Dict[str, Tuple[str, ...]] = {
     REQUIRED: (
         "требования к кандидату", "требования", "что ожидаем от кандидата", "что ожидаем от кандидатов",
         "что мы ожидаем", "что ожидаем", "мы ждём, что вы",
-        "что нужно для позиции", "что нужно", "наши пожелания к кандидатам", "пожелания к кандидатам",
+        "что нужно для позиции", "что нужно",
         "кто нам подходит", "requirements", "required", "what you'll need", "what you will need",
         "must-haves", "must-have", "must have", "what we look for", "about you",
     ),
+    # «wishes» are not «requirements»: an item there is «asked for» (unknown how mandatory) unless the item itself says so
+    _WISH: ("наши пожелания к кандидатам", "пожелания к кандидатам"),
     _PLUS: ("будет плюсом", "будет преимуществом", "nice-to-have", "nice to have", "desired", "preferred"),
     # tasks, duties, conditions, the company: a quote from here is not a requirement and is left out
     _DUTIES: (
@@ -241,7 +245,7 @@ def classify(quote: str, texts: Sequence[Optional[str]]) -> Dict[str, Any]:
         headings = find_headings(text)
         for start, end in find_quote(quote, text):
             section = _section_at(headings, start)
-            rank = {REQUIRED: 0, _PLUS: 1}.get(section["kind"] if section else None, 2)
+            rank = {REQUIRED: 0, _PLUS: 1, _WISH: 1}.get(section["kind"] if section else None, 2)
             places.append((rank, order, start, end, text, headings, section))
     if not places:
         short = len(_needle(quote)) < MIN_QUOTE_CHARS and any(_spans(_needle(quote), t) for t in texts if t)
@@ -258,6 +262,8 @@ def classify(quote: str, texts: Sequence[Optional[str]]) -> Dict[str, Any]:
         return {**found, "severity": REQUIRED, "source": "section"}
     if kind == _PLUS:
         return {**found, "severity": OPTIONAL, "source": "section"}
+    if kind == _WISH:
+        return {**found, "severity": UNKNOWN, "source": "section"}      # asked for, not said to be mandatory
     return {**found, "severity": UNKNOWN, "source": None}
 
 
@@ -285,7 +291,7 @@ def reads_as_requirement(text: str) -> bool:
 def in_requirements_section(text: str, position: int) -> bool:
     """Does ``position`` of ``text`` stand under a requirements or a plus heading? PURE."""
     section = _section_at(find_headings(text), position)
-    return bool(section) and section["kind"] in (REQUIRED, _PLUS)
+    return bool(section) and section["kind"] in (REQUIRED, _PLUS, _WISH)
 
 
 # --- the safety net: insisting sentences nobody quoted ------------------------
@@ -332,7 +338,8 @@ def insisting_sentences(texts: Sequence[Optional[str]], quotes: Sequence[str]) -
     out: List[Dict[str, Any]] = []
     seen = set()
     present = [t for t in texts if t]
-    wanted = REQUIRED if any(h["kind"] == REQUIRED for t in present for h in find_headings(t)) else None
+    kinds = (REQUIRED, _WISH)                  # a wish section says «must» too: that is the post's own word
+    wanted = kinds if any(h["kind"] in kinds for t in present for h in find_headings(t)) else (None,)
     for text in present:
         headings = find_headings(text)
         covered = [s for q in quotes for s in _spans(_needle(q), text)]
@@ -347,7 +354,7 @@ def insisting_sentences(texts: Sequence[Optional[str]], quotes: Sequence[str]) -
                 continue
             at, to = start + word.start(), start + word.end()
             section = _section_at(headings, at)
-            if (section["kind"] if section else None) != wanted:
+            if (section["kind"] if section else None) not in wanted:
                 continue
             if any(a < to and b > at for a, b in covered) or \
                     2 * sum(max(0, min(b, end) - max(a, start)) for a, b in covered) >= end - start:
@@ -375,7 +382,7 @@ def excerpt(text: str, at: int, limit: int) -> str:
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[+#]+|[.\-][A-Za-z0-9+#]+)*[+#]*")
 _GENERIC = frozenset(
     "ai ml llm llms nlp api apis it b2b b2c saas paas mvp ui ux hr qa pm english russian senior middle junior lead "
-    "engineer engineering developer remote office hybrid hands".split())
+    "engineer engineering developer remote office hybrid hands backend frontend fullstack".split())
 # a skills list cannot back a number of years or a diploma, nor their absence
 _YEARS_OR_DEGREE = re.compile(
     r"\d+\s*(?:[-–—]\s*\d+\s*)?\+?\s*(?:лет|года|год\b|years?|yrs)|(?:высш\w+|техническ\w+)\s+(?:\w+\s+)?образовани|"
@@ -401,8 +408,35 @@ def tool_names(quote: str) -> List[str]:
     return list(dict.fromkeys(names))
 
 
+# Spellings of one tool. «REST» alone is matched in capitals only (the English word «rest» is everywhere).
+_SYNONYMS: Tuple[Tuple[str, ...], ...] = (
+    ("postgresql", "postgres"),
+    ("rest api", "rest", "restful", "rest-api"),
+    ("langchain", "langgraph"),
+    ("kubernetes", "k8s"),
+    ("node.js", "nodejs", "node"),
+)
+# «FastAPI/Django/Flask», «X or Y», «X и/или Y»: one of them is enough
+_ALTERNATIVES = re.compile(r"[A-Za-z0-9+#.]\s*/\s*[A-Za-z]|\b(?:or|или)\b|и/или|and/or", re.IGNORECASE)
+
+
+def _variants(name: str) -> List[str]:
+    low = name.lower()
+    for group in _SYNONYMS:
+        if low in group:
+            return list(group)
+    return [low]
+
+
 def _names_it(name: str, lines: Sequence[str]) -> bool:
-    return bool(re.search(r"(?<![\w+#])" + re.escape(name) + r"(?![\w+#])", "\n".join(lines), re.IGNORECASE))
+    """Does one of the lines name the tool, under any of its spellings (whole words)?"""
+    text = "\n".join(lines)
+    for variant in _variants(name):
+        capitals_only = variant == "rest" and name.isupper()
+        needle = name if capitals_only else variant
+        if re.search(r"(?<![\w+#])" + re.escape(needle) + r"(?![\w+#])", text, 0 if capitals_only else re.IGNORECASE):
+            return True
+    return False
 
 
 def in_profile(evidence: str, lines: Sequence[str]) -> bool:
@@ -411,11 +445,38 @@ def in_profile(evidence: str, lines: Sequence[str]) -> bool:
     return len(needle) >= 2 and any(_spans(needle, line) for line in lines or [])
 
 
+def covered_names(quote: str, lines: Sequence[str]) -> List[str]:
+    """The tools of ``quote`` that one of ``lines`` names (spelling variants count). The requirement counts as
+    covered when all of them are, or one of them for «A/B/C» and «A or B». [] when it is not covered."""
+    names = tool_names(quote)
+    found = [n for n in names if _names_it(n, lines)]
+    if found and (len(found) == len(names) or _ALTERNATIVES.search(quote or "")):
+        return found
+    return []
+
+
 def check_coverage(coverage: Any, quote: str, evidence: str, hands_on: Sequence[str],
-                   in_development: Sequence[str] = ()) -> str:
-    """stated | partial | not_stated | unchecked. The model's «yes» is only ever lowered."""
+                   in_development: Sequence[str] = (), core_terms: Sequence[str] = (),
+                   growing_terms: Sequence[str] = ()) -> str:
+    """stated | partial | not_stated | unchecked.
+
+    The model's answer is checked against the profile lists, as before. On top of that the code reads the
+    tools of the requirement itself: when the hands-on list or the competencies (core) name them, under any
+    spelling, the requirement is stated whatever the model said; the competencies in growth (or the in-
+    development list) make it partial. Years and a diploma are never checked."""
     if _YEARS_OR_DEGREE.search(quote or ""):
         return UNCHECKED
+    if covered_names(quote, list(hands_on) + list(core_terms)):
+        return STATED
+    base = _model_coverage(coverage, quote, evidence, hands_on, in_development)
+    if base == NOT_STATED and covered_names(quote, list(in_development) + list(growing_terms)):
+        return PARTIAL
+    return base
+
+
+def _model_coverage(coverage: Any, quote: str, evidence: str, hands_on: Sequence[str],
+                    in_development: Sequence[str]) -> str:
+    """What the model's answer supports. It is only ever lowered here."""
     if coverage not in ("yes", "partial"):
         return NOT_STATED
     hands = in_profile(evidence, hands_on)
@@ -432,35 +493,39 @@ def check_coverage(coverage: Any, quote: str, evidence: str, hands_on: Sequence[
 
 _WORDS = {
     "ru": {
-        "title": "Требования из вакансии:",
+        "title": "Требования:",
+        "summary": "Требования: {n} из {m} указаны в профиле, {p} частично, {x} не указаны{u}.",
+        "unchecked_note": ", {k} не проверяются кодом (годы, диплом)",
         (REQUIRED, "section"): "⚠️ Требуют (раздел «{heading}»): «{quote}»",
         (REQUIRED, "item"): "⚠️ Требуют (сказано в самом пункте): «{quote}»",
         (OPTIONAL, "section"): "➖ Не обязательное (раздел «{heading}»): «{quote}»",
         (OPTIONAL, "item"): "➖ Не обязательное (сказано в самом пункте): «{quote}»",
         (UNKNOWN, None): "❔ Насколько обязательно, в тексте не сказано: «{quote}»",
+        (UNKNOWN, "section"): "• Просят (раздел «{heading}»): «{quote}»",
         "flagged": "⚠️ Сказано «{word}» (нашёл код): «{quote}»",
         "missing": "❔ В тексте не нашёл такой цитаты: «{quote}»",
         "short": "❔ Цитата слишком короткая, раздел не определяю: «{quote}»",
         NOT_STATED: " — в профиле не указано.", PARTIAL: " — в профиле указано частично.", UNCHECKED: ".", STATED: ".",
-        "count": "✅ Указано в профиле: {n} из {m}.",
         "covered": "Что чем подтверждено (требование → строка профиля):",
         "covered_more": "…и ещё {n} (все в дашборде).",
         "more": "…и ещё пунктов требований: {n}.",
         "opinion": "— Мнение модели (требования может смягчать) —",
     },
     "en": {
-        "title": "Requirements in the posting:",
+        "title": "Requirements:",
+        "summary": "Requirements: {n} of {m} stated in the profile, {p} partly, {x} not stated{u}.",
+        "unchecked_note": ", {k} not checked by code (years, degree)",
         (REQUIRED, "section"): "⚠️ Required (section “{heading}”): “{quote}”",
         (REQUIRED, "item"): "⚠️ Required (the item says so): “{quote}”",
         (OPTIONAL, "section"): "➖ Not mandatory (section “{heading}”): “{quote}”",
         (OPTIONAL, "item"): "➖ Not mandatory (the item says so): “{quote}”",
         (UNKNOWN, None): "❔ The posting does not say how mandatory: “{quote}”",
+        (UNKNOWN, "section"): "• Asked for (section “{heading}”): “{quote}”",
         "flagged": "⚠️ Says “{word}” (found by code): “{quote}”",
         "missing": "❔ This quote is not in the posting: “{quote}”",
         "short": "❔ Too short a quote to place in a section: “{quote}”",
         NOT_STATED: " — not stated in the profile.", PARTIAL: " — partly stated in the profile.", UNCHECKED: ".",
         STATED: ".",
-        "count": "✅ Stated in the profile: {n} of {m}.",
         "covered": "What backs each (requirement → profile line):",
         "covered_more": "…and {n} more (all in the dashboard).",
         "more": "…and {n} more requirement lines.",
@@ -492,11 +557,12 @@ def clip(text: str, limit: int) -> str:
 
 
 def _has_requirements_section(texts: Sequence[Optional[str]]) -> bool:
-    return any(h["kind"] in (REQUIRED, _PLUS) for t in texts if t for h in find_headings(t))
+    return any(h["kind"] in (REQUIRED, _PLUS, _WISH) for t in texts if t for h in find_headings(t))
 
 
 def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
-          in_development: Sequence[str] = ()) -> Dict[str, Any]:
+          in_development: Sequence[str] = (), core_terms: Sequence[str] = (),
+          growing_terms: Sequence[str] = ()) -> Dict[str, Any]:
     """{block, items, skipped, flagged} from the model's list. ``block`` is None when there is nothing to show.
 
     ``flagged`` are the insisting sentences no shown quote covers (``insisting_sentences``): ⚠️ lines the code
@@ -525,21 +591,31 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
         evidence = str(r.get("evidence") or "").strip()
         item.update(model_coverage=str(r.get("coverage") or ""), evidence=evidence,
                     evidence_found=in_profile(evidence, list(hands_on) + list(in_development)),
-                    coverage=check_coverage(r.get("coverage"), item["quote"], evidence, hands_on, in_development))
+                    coverage=check_coverage(r.get("coverage"), item["quote"], evidence, hands_on, in_development,
+                                            core_terms, growing_terms))
         if item["coverage"] == STATED:
-            item["profile_line"] = next(line for line in hands_on if in_profile(evidence, [line]))
+            item["profile_line"] = _backing_line(item["quote"], evidence, hands_on, core_terms)
         items.append(item)
     flagged = insisting_sentences(texts, [i["quote"] for i in items])
     if not items and not flagged:
         return {"block": None, "items": [], "skipped": skipped, "flagged": []}
 
     words = _WORDS[posting_lang("\n".join(t for t in texts if t))]
-    coverage = {NOT_STATED: 0, PARTIAL: 1, UNCHECKED: 2}
-    open_items = sorted((i for i in items if i["coverage"] != STATED), key=lambda i: coverage[i["coverage"]])
+    coverage = {NOT_STATED: 0, UNCHECKED: 1}
+    # what the user reads one by one: the requirements the profile does not state. The stated and the partly
+    # stated ones are counted in the first line (the whole list is in the dashboard)
+    open_items = sorted((i for i in items if i["coverage"] in coverage), key=lambda i: coverage[i["coverage"]])
     required = [i for i in open_items if i["found"] and i["severity"] == REQUIRED]
     optional = [i for i in open_items if i["found"] and i["severity"] == OPTIONAL]
     unsure = sorted((i for i in open_items if not (i["found"] and i["severity"] in (REQUIRED, OPTIONAL))),
                     key=lambda i: not i["found"])
+
+    count = collections.Counter(i["coverage"] for i in items)
+    summary = words["title"]
+    if items:
+        summary = words["summary"].format(
+            n=count[STATED], m=len(items), p=count[PARTIAL], x=count[NOT_STATED],
+            u=words["unchecked_note"].format(k=count[UNCHECKED]) if count[UNCHECKED] else "")
 
     def line(item: Dict[str, Any], limit: int) -> str:
         if item["found"]:
@@ -550,15 +626,13 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
         return template.format(heading=(item["heading"] or "").strip(" :_"), quote=quote) + words[item["coverage"]]
 
     def render(n_optional: int, n_unsure: int, limit: int, safety: bool = True) -> str:
-        lines = [words["title"]] + [line(i, limit) for i in required]
+        lines = [summary] + [line(i, limit) for i in required]
         lines += [words["flagged"].format(word=f["word"].lower(), quote=excerpt(f["text"].strip(" .;:"), f["at"], limit))
                   for f in flagged if safety]
         lines += [line(i, limit) for i in optional[:n_optional] + unsure[:n_unsure]]
         hidden = len(optional) - n_optional + len(unsure) - n_unsure
         if hidden:
             lines.append(words["more"].format(n=hidden))
-        if items:
-            lines.append(words["count"].format(n=sum(i["coverage"] == STATED for i in items), m=len(items)))
         return "\n".join(lines)
 
     def size(limit: int) -> int:                          # what counts towards the limits
@@ -577,6 +651,16 @@ def build(answer: Any, texts: Sequence[Optional[str]], hands_on: Sequence[str],
         limit = shorter
     block = render(n_optional, n_unsure, limit)
     return {"block": block, "items": items, "skipped": skipped, "flagged": flagged}
+
+
+def _backing_line(quote: str, evidence: str, hands_on: Sequence[str], core_terms: Sequence[str]) -> str:
+    """The profile line or competency term that backs a stated requirement: the model's evidence when it is a
+    verbatim hands-on line, else the first line that names a tool of the requirement."""
+    line = next((l for l in hands_on if in_profile(evidence, [l])), None)
+    if line:
+        return line
+    names = covered_names(quote, list(hands_on) + list(core_terms)) or tool_names(quote)
+    return next((l for l in list(hands_on) + list(core_terms) if any(_names_it(n, [l]) for n in names)), "")
 
 
 def covered_pairs(items: Any) -> List[Dict[str, str]]:
@@ -600,6 +684,9 @@ def covered_lines(items: Any, lang: str, budget: int) -> List[str]:
     return []
 
 
+_EN_TITLES = (_WORDS["en"]["title"], "Requirements in the posting:")      # the old title is still on stored cards
+
+
 def with_opinion(block: Optional[str], opinion: Optional[str], limit: Optional[int] = None) -> Optional[str]:
     """The code's block first, the model's own text below it under its own heading. With ``limit`` (a
     Telegram card) only the opinion is cut when both do not fit; without a block it is returned as it is."""
@@ -607,7 +694,7 @@ def with_opinion(block: Optional[str], opinion: Optional[str], limit: Optional[i
         return opinion
     if not opinion:
         return block
-    words = _WORDS["en" if block.startswith(_WORDS["en"]["title"]) else "ru"]
+    words = _WORDS["en" if block.startswith(_EN_TITLES) else "ru"]
     if limit is not None:
         opinion = clip(opinion, max(MIN_OPINION_CHARS, limit - len(block)))
     return f"{block}\n\n{words['opinion']}\n{opinion}"
