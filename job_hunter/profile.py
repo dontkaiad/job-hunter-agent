@@ -125,6 +125,11 @@ class Profile:
     # Optional caption and source list for the "Ориентир по рынку" block of the market page (private; empty by default).
     market_benchmark_subtitle: str = ""
     market_benchmark_sources: List[str] = field(default_factory=list)
+    # The same profile in Russian, for a Russian posting (score prompt v3): role, target_grade, experience_note,
+    # languages (text) and hands_on, in_development, stack (lists). A missing field falls back to the English one.
+    ru: Dict[str, Any] = field(default_factory=dict)
+    # An example of a GOOD rationale bullet, in the person's own terms ({"ru": ..., "en": ...}). Private; empty = generic.
+    score_example_good: Dict[str, str] = field(default_factory=dict)
     # The path the profile was loaded from (None when built directly).
     source_path: Optional[str] = None
 
@@ -177,6 +182,56 @@ def _as_raw_list(value: Any) -> List[str]:
     if not isinstance(value, (list, tuple)):
         return []
     return [str(v) for v in value if str(v).strip()]
+
+
+_RU_TEXT = ("role", "target_grade", "experience_note", "languages")
+_RU_LISTS = ("hands_on", "in_development", "stack")
+
+
+def _parse_ru(raw: Any) -> Dict[str, Any]:
+    """The Russian version of the profile: only the known fields, empty ones dropped. PURE."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: Dict[str, Any] = {}
+    for key in _RU_TEXT:
+        if _as_str(raw.get(key)):
+            out[key] = _as_str(raw.get(key))
+    for key in _RU_LISTS:
+        if _as_list(raw.get(key)):
+            out[key] = _as_list(raw.get(key))
+    return out
+
+
+def _as_str_map(raw: Any) -> Dict[str, str]:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {k: _as_str(raw.get(k)) for k in ("ru", "en") if _as_str(raw.get(k))}
+
+
+def localized(profile: "Profile", lang: str) -> "Profile":
+    """The profile with its Russian fields in place of the English ones when ``lang`` is «ru». PURE."""
+    if lang != "ru" or not profile.ru:
+        return profile
+    import dataclasses
+    return dataclasses.replace(profile, **{k: v for k, v in profile.ru.items() if k in _RU_TEXT + _RU_LISTS})
+
+
+def years_phrase(years: Mapping[str, float], lang: str = "en") -> str:
+    """«6 years in IT, 3+ years in AI» / «6 лет в IT, 3+ года в AI». The AI years are written with a plus.
+    "" when neither is known. PURE."""
+    def ru_years(n: int) -> str:
+        return "год" if n % 10 == 1 and n % 100 != 11 else "года" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "лет"
+
+    parts = []
+    for key, label, plus in (("it", "IT", ""), ("ai", "AI", "+")):
+        n = years.get(key)
+        if n is None:
+            continue
+        whole = int(n)
+        text = f"{n:g}{plus}"
+        parts.append(f"{text} {ru_years(whole)} в {label}" if lang == "ru" else
+                     f"{text} year{'s' if whole != 1 or plus else ''} in {label}")
+    return ", ".join(parts)
 
 
 def _as_list(value: Any) -> List[str]:
@@ -295,6 +350,8 @@ def parse_profile(data: Mapping[str, Any], source_path: Optional[str] = None) ->
         market_benchmarks=_as_benchmarks(data.get("market_benchmarks")),
         market_benchmark_subtitle=_as_str(data.get("market_benchmark_subtitle")),
         market_benchmark_sources=_as_list(data.get("market_benchmark_sources")),
+        ru=_parse_ru(data.get("ru")),
+        score_example_good=_as_str_map(data.get("score_example_good")),
         source_path=source_path,
     )
 

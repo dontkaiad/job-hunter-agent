@@ -24,7 +24,7 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
-from .profile import Profile, example_profile
+from .profile import Profile, example_profile, localized, years_phrase
 from .schema_extract import ExtractResult, from_dict
 
 # Default model ids. Overridable via config; passed explicitly per call.
@@ -570,19 +570,23 @@ def _render_bullets(items: List[str]) -> str:
     return "\n".join(f"  - {line}" for line in items) if items else "  - (none)"
 
 
-def render_profile_block(profile: Profile, with_location: bool = True) -> str:
+def render_profile_block(profile: Profile, with_location: bool = True, lang: str = "en") -> str:
     """Render the candidate-SPECIFIC CANDIDATE PROFILE block from the loaded
     profile DATA. PURE.
 
     The rubric / judge logic stays in code (see ``build_score_system``); this
     function only formats the personal DATA (role, grade, hands-on, stack,
     languages, salary floor) that was loaded from YAML. No personal specifics
-    are hardcoded here — they all come from ``profile``.
+    are hardcoded here — they all come from ``profile``. ``lang`` «ru»: the profile's Russian fields (when it
+    has them), so that English phrases of the profile do not leak into a Russian rationale.
     """
+    profile = localized(profile, lang)
     floor = int(round(profile.salary_floor_eur))
+    years = years_phrase(profile.years_experience, lang)
     return (
         "CANDIDATE PROFILE (loaded from the local profile YAML):\n"
         f"- Role: {profile.role}\n"
+        + (f"- Experience: {years}.\n" if years else "") +
         f"- Grade: {profile.target_grade} A junior-titled role is acceptable "
         f"ONLY if the salary is >= EUR {floor}/month. {profile.experience_note}\n"
         f"- Hands-on (may be claimed as real experience):\n"
@@ -701,7 +705,7 @@ _SCORE_SCAFFOLD = (
 # relocation, visa and timezone are NOT scored (the geo guard decides them), and a missing
 # salary is not a reason to lower the score. v2 is derived from v1 by exact replacements, so the
 # diff is explicit and v1 stays byte-identical. Production keeps v1 until a decision.
-SCORE_PROMPT_VERSIONS = ("v1", "v2")
+SCORE_PROMPT_VERSIONS = ("v1", "v2", "v3")
 _V2_LOCATION_NEW = (
     "- LOCATION IS NOT SCORED. Where the job is, remote scope, relocation, visa / work-permit "
     "support, residency and timezone are decided by a separate deterministic guard AFTER you. "
@@ -729,6 +733,49 @@ def _score_scaffold_v2() -> str:
     assert marker in s
     s = s.replace(marker, _V2_SALARY_NEW + marker, 1)
     return s
+
+
+# v3 = v2 + a new «Обоснование» format (evals/score_prompt_eval.py; production stays v2 until the paired
+# eval decides): the model speaks TO the person («ты» / «you», never «кандидат»), writes no verdict line and no
+# score number (the code's verdict line and the heading «Мнение модели — N/100» do that), writes 2-3 one-
+# sentence bullets about the fit of the ROLE and the main risk, and does not retell the requirements (the code
+# block quotes and checks them) or repeat what the code's flags say. The profile is rendered in Russian for a
+# Russian posting. Judgment, rubric and anchors are the v2 text, byte for byte.
+_V3_OUTPUT_FORMAT = (
+    "OUTPUT FORMAT for «Обоснование» (this constrains the PRESENTATION, not the judgment above). Write it in the "
+    "SAME language as the posting and speak TO the person described in the profile: «ты» in Russian, 'you' in "
+    "English. Never write «кандидат», «кандидата», 'the candidate' or 'she'.\n"
+    "- Do NOT write a verdict line and do NOT put the score number in the text: the verdict is computed by code "
+    "and the score is shown separately.\n"
+    "- Write 2-3 BULLETS, each starting with ✅ (a fit / plus) or ⚠️ (a risk / caveat): the fit of the ROLE (does it "
+    "own the AI / model behavior, does the stack overlap, is the grade right) and the MAIN risk.\n"
+    "- Do NOT retell the posting's requirements and do NOT list the matching tools one by one: a separate code "
+    "block quotes every requirement and checks it against the profile. Do NOT repeat what the code's flags already "
+    "say (geography, visa, salary, years of experience, part-time, business travel): name a risk only when it is "
+    "not one of those.\n"
+    "- ⚠️ is RESERVED for a genuine HARD miss or a real risk (see REQUIREMENT SEVERITY). A SOFT / 'будет плюсом' / "
+    "'preferred' gap is NOT a ⚠️.\n"
+    "- Every bullet is ONE complete sentence of about 25 words or fewer: no fragments, no paragraphs.\n"
+    "GOOD (do this): «{good_example}» BAD (a fragment, FORBIDDEN): «✅ RAG».\n\n"
+)
+_V3_GOOD_EXAMPLE = {
+    "ru": "✅ Роль про LLM-сервисы и агентов, это ровно твой опыт.",
+    "en": "✅ The role is about LLM services and agents, exactly your experience.",
+}
+_V3_JSON_TAIL = (
+    'Output ONLY JSON: {"relevance_score": <int 0-100>, "Обоснование": "<2-3 ✅/⚠️ one-sentence bullets, no verdict '
+    'line, no score number, in the SAME language as the posting>"}.'
+)
+_V3_REASONING_NEW = ("(2-3 ✅/⚠️ one-sentence bullets, no verdict line and no score number, all in the SAME language "
+                     "as the posting)")
+
+
+def _score_scaffold_v3(lang: str, profile: Profile) -> str:
+    s = _score_scaffold_v2()
+    start = s.index("OUTPUT FORMAT for «Обоснование»")
+    end = s.index(_SCORE_JSON_TAIL)
+    good = (getattr(profile, "score_example_good", None) or {}).get(lang) or _V3_GOOD_EXAMPLE[lang]
+    return s[:start] + _V3_OUTPUT_FORMAT.replace("{good_example}", good) + _V3_JSON_TAIL + s[end + len(_SCORE_JSON_TAIL):]
 
 
 # Generic fallbacks. The candidate-specific wording (location ladder, anchors, extra low-fit items)
@@ -791,7 +838,7 @@ _GRADE_BY_REQUIREMENTS_LINE = (
 
 
 def build_score_system(profile: Profile, tool: bool = False, version: str = "v1",
-                       grade_by_requirements: bool = False) -> str:
+                       grade_by_requirements: bool = False, lang: str = "en") -> str:
     """Render the full SCORE system prompt from the loaded profile. PURE.
 
     The JUDGE instructions + RUBRIC structure + OUTPUT FORMAT live in
@@ -801,13 +848,15 @@ def build_score_system(profile: Profile, tool: bool = False, version: str = "v1"
     """
     if version not in SCORE_PROMPT_VERSIONS:
         raise ValueError(f"unknown score prompt version {version!r}")
-    v2 = version == "v2"
+    v3 = version == "v3"
+    v2 = version in ("v2", "v3")
+    lang = lang if lang in ("ru", "en") else "en"
     location = getattr(profile, "score_location_rubric", "") or DEFAULT_LOCATION_RUBRIC
     system = (
-        (_score_scaffold_v2() if v2 else _SCORE_SCAFFOLD)
+        (_score_scaffold_v3(lang, profile) if v3 else _score_scaffold_v2() if v2 else _SCORE_SCAFFOLD)
         .replace("{location_rubric}", location if not v2 else "")
         .replace("{low_fit_extra}", _low_fit_extra(profile))
-        .replace("{profile_block}", render_profile_block(profile, with_location=not v2))
+        .replace("{profile_block}", render_profile_block(profile, with_location=not v2, lang=lang if v3 else "en"))
         .replace("{calibration_block}",
                  _build_calibration_block_v2(profile) if v2 else _build_calibration_block(profile))
     )
@@ -815,8 +864,14 @@ def build_score_system(profile: Profile, tool: bool = False, version: str = "v1"
         assert _LEAD_LINE in system
         system = system.replace(_LEAD_LINE, _GRADE_BY_REQUIREMENTS_LINE, 1)
     if tool:
-        assert _SCORE_JSON_TAIL in system
-        system = system.replace(_SCORE_JSON_TAIL, _SCORE_TOOL_TAIL)
+        tail = _V3_JSON_TAIL if v3 else _SCORE_JSON_TAIL
+        assert tail in system
+        tool_tail = _SCORE_TOOL_TAIL
+        if v3:
+            old = "(verdict line WITH the score number, then 2-4 ✅/⚠️ FULL-SENTENCE bullets, all in the SAME language as the posting)"
+            assert old in tool_tail
+            tool_tail = tool_tail.replace(old, _V3_REASONING_NEW)
+        system = system.replace(tail, tool_tail)
     return system
 
 
@@ -886,6 +941,12 @@ SCORE_TOOL: Dict[str, Any] = {
         "required": ["relevance_score", "insufficient_content", "reasoning"],
     },
 }
+
+
+# The tool of the v3 prompt: the same schema, the reasoning described without a verdict line and a score number.
+SCORE_TOOL_V3: Dict[str, Any] = json.loads(json.dumps(SCORE_TOOL))
+SCORE_TOOL_V3["input_schema"]["properties"]["reasoning"]["description"] = (
+    "The «Обоснование»: 2-3 one-sentence bullets, no verdict line and no score number.")
 
 
 def parse_score_tool_input(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -1379,22 +1440,27 @@ def llm_score(
     runs pass the loaded local profile via the pipeline.
     """
     use_tool = hasattr(client, "complete_tool")
+    lang = "en"
+    if prompt_version == "v3":                  # the profile and the rationale follow the posting's language
+        from . import requirements
+        lang = requirements.posting_lang((raw_text or "") + " " + (extracted.title or ""))
     if use_tool:
         # Production path: forced tool call -> schema-shaped object, no prose.
         system = build_score_system(profile or example_profile(), tool=True, version=prompt_version,
-                                    grade_by_requirements=grade_by_requirements)
+                                    grade_by_requirements=grade_by_requirements, lang=lang)
+        tool = SCORE_TOOL_V3 if prompt_version == "v3" else SCORE_TOOL
         data = client.complete_tool(
             system,
             build_score_prompt(extracted, raw_text, fetched_text),
-            SCORE_TOOL,
+            tool,
             max_tokens=SCORE_MAX_TOKENS,
             model=model,
-            cache_system=should_cache_system(system, model, [SCORE_TOOL]),
+            cache_system=should_cache_system(system, model, [tool]),
             temperature=SCORE_TEMPERATURE,
         )
         return parse_score_tool_input(data)
     system = build_score_system(profile or example_profile(), version=prompt_version,
-                                grade_by_requirements=grade_by_requirements)
+                                grade_by_requirements=grade_by_requirements, lang=lang)
     text = client.complete(
         system,
         build_score_prompt(extracted, raw_text, fetched_text),
