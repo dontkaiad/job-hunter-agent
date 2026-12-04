@@ -215,11 +215,15 @@ def est_score_call_usd(model, profile, extracted, raw, fetched=None, *, batch=Fa
     """USD to score one vacancy with the production tool prompt on ``model``."""
     from job_hunter import llm
 
-    system = llm.build_score_system(profile, tool=True, version=version)
+    from job_hunter import requirements
+
+    v3 = version == "v3"        # v3 follows the posting's language (the profile is rendered in Russian for a Russian one)
+    lang = requirements.posting_lang((raw or "") + " " + (getattr(extracted, "title", None) or "")) if v3 else "en"
+    system = llm.build_score_system(profile, tool=True, version=version, lang=lang)
     user = llm.build_score_prompt(extracted, raw or "", fetched)
     out = 420 if "haiku" in model else 435          # measured means (cost_probe)
     return est_call_usd(model, system, user, out,
-                        extra_tokens=est_tokens(json.dumps(llm.SCORE_TOOL)), batch=batch)
+                        extra_tokens=est_tokens(json.dumps(llm.SCORE_TOOL_V3 if v3 else llm.SCORE_TOOL)), batch=batch)
 
 
 def gate(label, estimate_usd, max_usd, confirm, notes=""):

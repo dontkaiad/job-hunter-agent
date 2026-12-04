@@ -7,7 +7,7 @@ not a reason to lower the score. Hypotheses 3 and 4 are deliberately NOT in v2, 
 
   diff     -- NO API/DB: unified diff v1 -> v2 rendered with the generic example profile.
   estimate -- NO API: exact-token $ estimate to score the dev vacancies under v1 / v2.
-  run      -- live (SPENDS): scores the dev vacancies under --versions (default v2) with the production
+  run      -- live (SPENDS): scores the dev vacancies under --versions (default v2; v3 = the new «Обоснование» format) with the production
               route (Haiku, Sonnet judge in the corridor) -> eval_prompt_scores; --max-usd required,
               estimate first, --confirm to spend. Resumable: already scored (item, version) pairs skip.
   report   -- NO API: paired v1 -> v2 on the same vacancies (needs both versions stored).
@@ -93,7 +93,7 @@ def run_estimate() -> Dict[str, Any]:
         "judge_share_proxy_note": "dev items whose CURRENT final score lies in the corridor; the real routing "
                                   "is by the Haiku score, which is not stored",
     }
-    for v in ("v1", "v2"):
+    for v in ("v1", "v2", "v3"):
         out[f"usd_{v}"] = {f"judge_share_{int(s * 100)}pct": round(estimate_usd(cfg, profile, items, v, s), 3)
                            for s in JUDGE_SHARES}
     out["notes"] = ("Upper-bound style: no prompt-cache credit, offline token estimate x1.085 calibrated on measured "
