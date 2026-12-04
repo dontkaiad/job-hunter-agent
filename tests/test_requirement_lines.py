@@ -340,12 +340,12 @@ def test_the_opinion_goes_below_and_only_it_is_cut():
     assert R.with_opinion(None, "текст") == "текст" and R.with_opinion(block, None) == block
 
 
-def test_the_composed_card_puts_the_block_above_the_opinion():
+def test_the_composed_card_puts_the_opinion_above_the_block():
     v = verdict.Verdict("yes", "ок", [])
     block = "Требования: 1 из 1 указаны в профиле, 0 частично, 0 не указаны."
-    assert verdict.compose_reasoning(v, "мнение", None, block) == (
-        f"{v.headline}\n{block}\n\n— Мнение модели (требования может смягчать) —\nмнение")
-    assert verdict.compose_reasoning(v, "мнение", None) == v.headline + "\nмнение"
+    assert verdict.compose_reasoning(v, "мнение", None, block, score=80, threshold=50) == (
+        f"{v.headline}\n\nМнение модели — 80/100\nмнение\n\n{block}")
+    assert verdict.compose_reasoning(v, "мнение", None) == v.headline + "\n\nМнение модели\nмнение"
 
 
 # --- the call and the pipeline ----------------------------------------------------
@@ -498,7 +498,7 @@ def test_the_dashboard_shows_the_block_on_pending_and_decided_cards(conn, fake_f
 
     item, _ = _harvest(conn, fake_fx, ReqLLM(), "w1")
     pending = webapi._build_item_detail(conn, item, None, profile=PROFILE).reasoning
-    assert pending.index("Откликаться") < pending.index("Требования:") < pending.index("Мнение модели")
+    assert pending.index("Откликаться") < pending.index("Мнение модели") < pending.index("Требования:")
     store.update_state(conn, item.id, "approved", from_state=item.state, kind="deterministic", actor="user", reason="t")
     decided = webapi._build_item_detail(conn, store.get_item(conn, item.id), None, profile=PROFILE).reasoning
     assert decided.startswith("Требования:") and "Мнение модели" in decided

@@ -448,8 +448,7 @@ OLD_ROW = {"title": "LLM Engineer", "company": "Examplesoft"}
 def test_unchecked_geography_is_never_above_maybe(stored, geo_verdict):
     v = _evaluate(OLD_ROW, stored=stored, geo_verdict=geo_verdict)
     assert (v.verdict, v.reason, [f.code for f in v.flags]) == ("maybe", "Гео не проверено", ["geo_unchecked"])
-    assert verdict.compose_reasoning(v, None, "опыт с RAG") == (
-        "Откликаться: под вопросом — Гео не проверено\n⚠️ Гео не проверено")
+    assert verdict.compose_reasoning(v, None, "опыт с RAG") == "Откликаться: под вопросом — Гео не проверено"   # not repeated below
 
 
 @pytest.mark.parametrize("geo_verdict", ["eligible", "unknown"])
@@ -466,17 +465,21 @@ def test_unchecked_geography_does_not_push_a_card_to_no():
 
 def test_compose_reasoning():
     v = _evaluate({"title": "LLM Engineer", "years_required_min": 6, "travel_pct": 40})
-    text = verdict.compose_reasoning(v, "Хороший фит — 80/100\n✅ Роль про LLM.", "не должно появиться")
+    text = verdict.compose_reasoning(v, "Хороший фит — 80/100\n✅ Роль про LLM.", "не должно появиться",
+                                     score=80, threshold=50)
+    # the reason is in the first line only; the model's own verdict line gives way to a heading with the score
     assert text == ("Откликаться: под вопросом — Просят 6+ лет, у тебя 2\n"
-                    "Хороший фит — 80/100\n✅ Роль про LLM.\n"
-                    "⚠️ Просят 6+ лет, у тебя 2\n"
-                    "ℹ️ Командировки до 40%")
+                    "ℹ️ Командировки до 40%\n"
+                    "\n"
+                    "Мнение модели — 80/100\n"
+                    "Почему расходятся: Просят 6+ лет, у тебя 2\n"
+                    "✅ Роль про LLM.")
 
 
 def test_compose_reasoning_highlight_only_for_yes():
     v = _evaluate({"title": "LLM Engineer"})
-    assert verdict.compose_reasoning(v, "Фит — 80/100", "опыт с RAG") == (
-        "Откликаться: да — стоп-факторов нет\nФит — 80/100\n✅ Что подчеркнуть: опыт с RAG")
+    assert verdict.compose_reasoning(v, "Фит — 80/100\n✅ Роль про RAG.", "опыт с RAG", score=80, threshold=50) == (
+        "Откликаться: да — стоп-факторов нет\n\nМнение модели — 80/100\n✅ Роль про RAG.\n\n✅ Что подчеркнуть: опыт с RAG")
     assert verdict.compose_reasoning(v, None, None) == "Откликаться: да — стоп-факторов нет"
 
 
