@@ -554,7 +554,8 @@ def _build_item_detail(
                         (config or get_config()).surface_threshold)
         # «Обоснование»: the code's verdict line first, the stored model text, then the flags.
         reasoning = verdict_mod.compose_reasoning(
-            v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY), block)
+            v, reasoning if isinstance(reasoning, str) else None, data.get(HIGHLIGHT_KEY), block,
+            score=item.relevance_score, threshold=(config or get_config()).surface_threshold)
     elif block:
         reasoning = requirements.with_opinion(block, reasoning if isinstance(reasoning, str) else None)
     draft = data.get("draft")

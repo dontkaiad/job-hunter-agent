@@ -7,6 +7,7 @@ are in scoring.py, the repeat matching in repeats.py.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Container, Iterable, List, Optional, Sequence
@@ -66,18 +67,55 @@ def evaluate(item_id: int, extracted: ExtractResult, extract_mode: Optional[str]
     return Verdict(result, reason, flags)
 
 
+_OPINION = {"ru": "Мнение модели", "en": "The model's opinion"}
+_DIVERGE = {"ru": "Почему расходятся", "en": "Why they differ"}
+_HIGHLIGHT = {"ru": "✅ Что подчеркнуть", "en": "✅ What to stress"}
+_VERDICT_LINE = re.compile(r"\d{1,3}\s*/\s*100\s*[.!]?\s*$")
+
+
+def _opinion_body(text: Optional[str]) -> str:
+    """The model's text without its own verdict line («… — 72/100»): the verdict is the code's, the score is
+    shown in the opinion's heading. A text without such a line is returned as it is. PURE."""
+    lines = (text or "").strip().split("\n")
+    if lines and _VERDICT_LINE.search(lines[0]):
+        lines = lines[1:]
+    return "\n".join(lines).strip()
+
+
 def compose_reasoning(v: Verdict, llm_reasoning: Optional[str], highlight: Optional[str],
-                      requirement_block: Optional[str] = None, card_limit: Optional[int] = None) -> str:
-    """«Обоснование» as shown: the code's verdict line, the code's requirement block when there is one,
-    the model's text as stored (under its own «opinion» heading below the block), for a «yes» the
-    thing to emphasise, then the flag texts. PURE; the stored text is not changed."""
+                      requirement_block: Optional[str] = None, card_limit: Optional[int] = None, *,
+                      score: Optional[float] = None, threshold: Optional[float] = None) -> str:
+    """«Обоснование» as shown, in this order: the code's verdict line (with its main reason), the other flags,
+    the model's opinion under its own heading with the score (and, when the code's verdict and the score
+    point different ways, why), for a «yes» the thing to emphasise, and the requirement block last, folded.
+    The flag that is the reason in the first line is not repeated below. PURE; the stored text is not changed.
+    ``card_limit``: a Telegram card; only the opinion is cut when everything does not fit."""
+    lang = "en" if (requirement_block or "").startswith(requirements._EN_TITLES) else (
+        requirements.posting_lang(llm_reasoning) if llm_reasoning else "ru")
     lines = [v.headline]
-    body = requirements.with_opinion(requirement_block, llm_reasoning, card_limit)
-    if body:
-        lines.append(body)
+    reason_flag = next((f for f in v.flags if f.text == v.reason), None)
+    lines += [("ℹ️ " if f.kind == scoring.FLAG_BADGE else "⚠️ ") + f.text for f in v.flags if f is not reason_flag]
+
+    opinion = _opinion_body(llm_reasoning)
+    tail: List[str] = []
     if highlight and v.verdict == scoring.VERDICT_YES:
-        lines.append(f"✅ Что подчеркнуть: {highlight}")
-    lines += [("ℹ️ " if f.kind == scoring.FLAG_BADGE else "⚠️ ") + f.text for f in v.flags]
+        tail.append(f"{_HIGHLIGHT[lang]}: {highlight}")
+    if requirement_block:
+        tail.append(requirement_block)
+    if opinion:                      # no text of the model: no heading either, nothing to introduce
+        heading = _OPINION[lang] + (f" — {scoring.clamp_score(score):g}/100" if score is not None else "")
+        lines.append("")
+        lines.append(heading)
+        if score is not None and threshold is not None and v.verdict != (
+                scoring.VERDICT_NO if scoring.clamp_score(score) < threshold else scoring.VERDICT_YES):
+            lines.append(f"{_DIVERGE[lang]}: {v.reason}")
+        if card_limit is not None:
+            used = len("\n".join(lines + tail)) + 2
+            opinion = requirements.clip(opinion, max(requirements.MIN_OPINION_CHARS, card_limit - used))
+        lines.append(opinion)
+    if tail:
+        lines.append("")
+        lines += tail
     return "\n".join(lines)
 
 
