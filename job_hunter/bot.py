@@ -1105,7 +1105,8 @@ class JobHunterBot:
             stored = data.get(pipeline.REASONING_KEY)
             return verdict_mod.compose_reasoning(result, stored if isinstance(stored, str) else None,
                                              data.get(pipeline.HIGHLIGHT_KEY), data.get(pipeline.REQUIREMENTS_KEY),
-                                             requirements.MAX_CARD_CHARS)
+                                             requirements.MAX_CARD_CHARS, score=item.relevance_score,
+                                             threshold=self.cfg.surface_threshold)
         except Exception as exc:  # noqa: BLE001
             print(f"[verdict] id={item.id} card sent without a verdict: {type(exc).__name__}", flush=True)
             return None

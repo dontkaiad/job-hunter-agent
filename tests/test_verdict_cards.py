@@ -153,12 +153,10 @@ def test_card_years_gap_and_unclear_visa_is_no(conn, client):
     # the page says hybrid with relocation: the stub's «excluded» guess must not become the reason
     assert detail["verdict"] == "no" and detail["badges"] == ["Командировки до 50%"]
     assert detail["reasoning"].split("\n") == [
-        "Откликаться: нет — Просят 5+ лет, у тебя 2",
-        "Фит — 72/100",
-        "⚠️ Просят 5+ лет, у тебя 2",
+        "Откликаться: нет — Просят 5+ лет, у тебя 2",       # the reason is not repeated below
         "⚠️ Про визу не сказано",
         "ℹ️ Командировки до 50%",
-    ]
+    ]                                                     # the stored «Фит — 72/100» is only the verdict line
 
 
 def test_page_requirements_replace_the_stub_guesses_entirely(conn):
@@ -312,7 +310,7 @@ def test_highlight_is_asked_only_for_a_yes_and_shown_last_but_flags(conn, client
     asked = [c for c in fake.calls if "ONE short sentence in Russian" in c["system"]]
     assert len(asked) == 1 and "RAG over a vector store" in asked[0]["user"]
     assert client.get(f"/api/items/{item.id}").json()["reasoning"].split("\n") == [
-        "Откликаться: да — стоп-факторов нет", "Фит — 52/100", "✅ Что подчеркнуть: опыт с RAG", "ℹ️ Part-time"]
+        "Откликаться: да — стоп-факторов нет", "ℹ️ Part-time", "", "✅ Что подчеркнуть: опыт с RAG"]
 
 
 def test_a_card_whose_geo_call_failed_is_maybe_and_gets_no_highlight(conn, client, monkeypatch):
@@ -325,7 +323,7 @@ def test_a_card_whose_geo_call_failed_is_maybe_and_gets_no_highlight(conn, clien
     assert not [c for c in fake.calls if "ONE short sentence in Russian" in c["system"]]
     assert _rows(client)[item.id]["verdict"] == "maybe"
     reasoning = client.get(f"/api/items/{item.id}").json()["reasoning"].split("\n")
-    assert reasoning[0] == "Откликаться: под вопросом — Гео не проверено" and "⚠️ Гео не проверено" in reasoning
+    assert reasoning[0] == "Откликаться: под вопросом — Гео не проверено" and "⚠️ Гео не проверено" not in reasoning
 
 
 def test_no_highlight_call_for_a_no_or_when_switched_off(conn):
@@ -355,7 +353,7 @@ def test_telegram_card_starts_the_rationale_with_the_verdict(conn):
     text = bot.render_surfaced(item, None, jhb._verdict_reasoning(item))
     lines = text.split("\n")
     first = lines.index("Откликаться: нет — Вилка от 110 000 ₽, это меньше 60% твоего порога 200 000 ₽")
-    assert "Обоснование" in lines[first - 1] and lines[first + 1] == "Фит — 78/100"
+    assert "Обоснование" in lines[first - 1]                  # the verdict opens the rationale; no repeat of the reason
 
 
 def test_telegram_card_survives_a_verdict_failure(conn):
