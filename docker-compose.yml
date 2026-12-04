@@ -50,6 +50,9 @@ services:
       # so personal data is never copied into the image. The app reads it at
       # config/profile.local.yaml (relative to WORKDIR /app).
       - ./config/profile.local.yaml:/app/config/profile.local.yaml:ro
+      # The competencies inventory backs a requirement of a surfaced card together with the profile lists
+      # (requirements.build). Read-only; a missing file only means the block is built from the profile alone.
+      - ./config/competencies.local.yaml:/app/config/competencies.local.yaml:ro
 
     # No ports: the bot is outbound-only (long-polling + sending). No dashboard.
 

@@ -47,7 +47,7 @@ def _sev(quote, *texts):
 
 
 @pytest.mark.parametrize("text, quote, expected", [
-    (BOARD, "Практический опыт работы с Docker и Kubernetes", ("required", "section", "Наши пожелания к кандидатам")),
+    (BOARD, "Практический опыт работы с Docker и Kubernetes", ("unknown", "section", "Наши пожелания к кандидатам")),
     (BOARD, "Опыт работы с LangGraph и LangChain", ("optional", "section", "Будет плюсом")),
     (BOARD, "Знание современного C++ и STL", ("optional", "section", "Будет плюсом")),
     (BOARD, "Разработка AI-агентов и интеграция LLM API", ("unknown", None, "Чем предстоит заниматься")),
@@ -98,7 +98,7 @@ def test_the_items_own_marker_wins():
 
 
 def test_words_in_parentheses_do_not_count():
-    assert _sev("Высшее техническое образование", BOARD)[:2] == ("required", "section")
+    assert _sev("Высшее техническое образование", BOARD)[:2] == ("unknown", "section")
 
 
 def test_sections_never_run_from_the_post_into_the_page():
@@ -158,15 +158,17 @@ def test_tools_named_in_a_requirement(quote, names):
 @pytest.mark.parametrize("coverage, quote, evidence, expected", [
     ("yes", "Опыт с Docker и Git", "Docker, GitHub Actions, Linux", "stated"),
     ("yes", "Опыт с Docker и Git", "github actions", "stated"),                    # a verbatim piece of a line
-    ("yes", "Опыт с Docker и Git", "Docker and Git every day", "not_stated"),      # not in the profile
-    ("yes", "Опыт с Docker и Git", "", "not_stated"),
+    ("yes", "Опыт с Docker и Git", "Docker and Git every day", "stated"),          # the profile names both tools
+    ("yes", "Опыт с Docker и Git", "", "stated"),                                   # code reads the tools, not the evidence
     ("yes", "Знание MLflow и Airflow", "Python and FastAPI services", "not_stated"),   # none of the tools is there
     ("yes", "Опыт с Docker и Kubernetes", "Docker, GitHub Actions, Linux", "partial"),  # one tool is not
-    ("yes", "Опыт с Kubernetes", "Kubernetes (learning)", "not_stated"),           # only in development
+    ("yes", "Опыт с Kubernetes", "Kubernetes (learning)", "partial"),              # only in development
     ("yes", "Понимание контейнеров", "Kubernetes (learning)", "partial"),
-    ("partial", "Опыт с Docker", "Docker, GitHub Actions, Linux", "partial"),
-    ("no", "Опыт с Docker", "Docker, GitHub Actions, Linux", "not_stated"),        # a «no» is never raised
-    ("junk", "Опыт с Docker", "Docker, GitHub Actions, Linux", "not_stated"),
+    ("partial", "Опыт с Docker", "Docker, GitHub Actions, Linux", "stated"),       # the tool is named by the profile
+    ("no", "Опыт с Docker", "Docker, GitHub Actions, Linux", "stated"),            # the profile names the tool: raised
+    ("junk", "Опыт с Docker", "Docker, GitHub Actions, Linux", "stated"),
+    ("no", "Опыт с Terraform", "", "not_stated"),                                  # no tool of the profile: a «no» stays
+    ("yes", "Опыт с Terraform", "Docker, GitHub Actions, Linux", "not_stated"),    # the evidence names another tool
     ("yes", "Опыт с Java и JavaScript", "Python and FastAPI services", "not_stated"),
     ("yes", "Опыт разработки на Python от 3 лет", "Python and FastAPI services", "unchecked"),
     ("no", "5+ years of production experience", "", "unchecked"),
@@ -197,14 +199,10 @@ ANSWER = [
 def test_the_block_is_written_by_code():
     out = R.build(ANSWER, [BOARD], HANDS, DEV)
     assert out["block"].split("\n") == [
-        "Требования из вакансии:",
-        "⚠️ Требуют (раздел «Наши пожелания к кандидатам»): «Практический опыт работы с Docker и Kubernetes» — в профиле указано частично.",
-        "⚠️ Требуют (раздел «Наши пожелания к кандидатам»): «Высшее техническое образование (предпочтительно МГТУ или ВШЭ)».",
+        "Требования: 2 из 6 указаны в профиле, 2 частично, 1 не указаны, 1 не проверяются кодом (годы, диплом).",
         "⚠️ Сказано «обязателен» (нашёл код): «Опыт реализации аналогичных проектов обязателен»",
-        "➖ Не обязательное (раздел «Будет плюсом»): «Опыт работы с LangGraph и LangChain» — в профиле не указано.",
         "➖ Не обязательное (раздел «Будет плюсом»): «Знание современного C++ и STL» — в профиле не указано.",
-        "❔ В тексте не нашёл такой цитаты: «Опыт с Kubernetes в проде» — в профиле не указано.",
-        "✅ Указано в профиле: 1 из 6.",
+        "• Просят (раздел «Наши пожелания к кандидатам»): «Высшее техническое образование (предпочтительно МГТУ или ВШЭ)».",
     ]
     assert [i["quote"] for i in out["skipped"]] == ["Разработка AI-агентов и интеграция LLM API"]
     cpp = next(i for i in out["items"] if "C++" in i["quote"])
@@ -224,9 +222,8 @@ def test_english_posting_english_templates():
     answer = [{"quote": "Experience with event-streaming systems", "coverage": "no", "evidence": ""},
               {"quote": "Solid grounding in observability practices", "coverage": "yes", "evidence": "Git"}]
     assert R.build(answer, [FLAT_EN], HANDS)["block"].split("\n") == [
-        "Requirements in the posting:",
+        "Requirements: 1 of 2 stated in the profile, 0 partly, 1 not stated.",
         "➖ Not mandatory (section “Desired”): “Experience with event-streaming systems” — not stated in the profile.",
-        "✅ Stated in the profile: 1 of 2.",
     ]
 
 
@@ -253,7 +250,7 @@ def test_a_quote_from_these_sections_is_left_out(heading):
     out = R.build(_no("Знание очередей и брокеров", "Развитие внутренней платформы"), [text], HANDS)
     assert [i["quote"] for i in out["items"]] == ["Знание очередей и брокеров"]
     assert [i["quote"] for i in out["skipped"]] == ["Развитие внутренней платформы"]
-    assert "Развитие" not in out["block"] and out["block"].endswith("из 1.")
+    assert "Развитие" not in out["block"] and out["block"].startswith("Требования: 0 из 1 указаны в профиле")
 
 
 def test_nothing_is_left_out_when_no_requirements_section_is_recognised():
@@ -318,7 +315,8 @@ def test_too_many_warnings_get_shorter_quotes_not_fewer_lines():
 def test_covered_requirements_keep_the_line_that_backs_them():
     out = R.build(ANSWER, [BOARD], HANDS, DEV)
     assert R.covered_pairs(out["items"]) == [
-        {"quote": "Опыт коммерческой backend-разработки", "profile_line": "Python and FastAPI services"}]
+        {"quote": "Опыт коммерческой backend-разработки", "profile_line": "Python and FastAPI services"},
+        {"quote": "Опыт работы с LangGraph и LangChain", "profile_line": "LangGraph agents in production"}]   # LangChain ~ LangGraph
     assert R.covered_pairs(None) == R.covered_pairs("x") == []
 
 
@@ -333,7 +331,7 @@ def test_the_folded_list_takes_what_room_there_is():
 
 
 def test_the_opinion_goes_below_and_only_it_is_cut():
-    block = "Требования из вакансии:\n⚠️ x\n✅ Указано в профиле: 0 из 1."
+    block = "Требования: 0 из 1 указаны в профиле, 0 частично, 1 не указаны.\n⚠️ x"
     joined = R.with_opinion(block, "Хороший фит.\n✅ да.")
     assert joined == block + "\n\n— Мнение модели (требования может смягчать) —\nХороший фит.\n✅ да."
     long = R.with_opinion(block, "слово " * 2000, R.MAX_CARD_CHARS)
@@ -344,7 +342,7 @@ def test_the_opinion_goes_below_and_only_it_is_cut():
 
 def test_the_composed_card_puts_the_block_above_the_opinion():
     v = verdict.Verdict("yes", "ок", [])
-    block = "Требования из вакансии:\n✅ Указано в профиле: 1 из 1."
+    block = "Требования: 1 из 1 указаны в профиле, 0 частично, 0 не указаны."
     assert verdict.compose_reasoning(v, "мнение", None, block) == (
         f"{v.headline}\n{block}\n\n— Мнение модели (требования может смягчать) —\nмнение")
     assert verdict.compose_reasoning(v, "мнение", None) == v.headline + "\nмнение"
@@ -398,11 +396,11 @@ def test_a_surfaced_card_gets_the_block_and_keeps_its_score(conn, fake_fx):
     client = ReqLLM()
     item, data = _harvest(conn, fake_fx, client, "r1")
     assert (item.state, item.relevance_score) == (SURFACED, 80.0)
-    assert data["requirement_block"].startswith("Требования из вакансии:") and len(data["requirement_items"]) == 6
+    assert data["requirement_block"].startswith("Требования:") and len(data["requirement_items"]) == 6
     assert data["Обоснование"] == "Фит — мнение модели."                       # the scorer's text is untouched
     assert client.names() == ["submit_score", "submit_requirements"]
     card = bot.render_surfaced(item, None)
-    assert card.index("Требования из вакансии") < card.index("Мнение модели") < card.index("Фит — мнение модели")
+    assert card.index("Требования:") < card.index("Мнение модели") < card.index("Фит — мнение модели")
 
 
 def test_a_rejected_card_costs_no_call(conn, fake_fx):
@@ -500,12 +498,13 @@ def test_the_dashboard_shows_the_block_on_pending_and_decided_cards(conn, fake_f
 
     item, _ = _harvest(conn, fake_fx, ReqLLM(), "w1")
     pending = webapi._build_item_detail(conn, item, None, profile=PROFILE).reasoning
-    assert pending.index("Откликаться") < pending.index("Требования из вакансии") < pending.index("Мнение модели")
+    assert pending.index("Откликаться") < pending.index("Требования:") < pending.index("Мнение модели")
     store.update_state(conn, item.id, "approved", from_state=item.state, kind="deterministic", actor="user", reason="t")
     decided = webapi._build_item_detail(conn, store.get_item(conn, item.id), None, profile=PROFILE).reasoning
-    assert decided.startswith("Требования из вакансии:") and "Мнение модели" in decided
+    assert decided.startswith("Требования:") and "Мнение модели" in decided
     assert webapi._build_item_detail(conn, store.get_item(conn, item.id), None, profile=PROFILE).requirements_covered == [
-        {"quote": "Опыт коммерческой backend-разработки", "profile_line": "Python and FastAPI services"}]
+        {"quote": "Опыт коммерческой backend-разработки", "profile_line": "Python and FastAPI services"},
+        {"quote": "Опыт работы с LangGraph и LangChain", "profile_line": "LangGraph agents in production"}]
 
 
 # --- sections close at conditions, hiring steps, the form and the company --------

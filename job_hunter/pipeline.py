@@ -878,6 +878,17 @@ def _with_highlight(conn: psycopg.Connection, item: WorkItem, deps: Deps,
         return None
 
 
+def _competency_terms() -> Tuple[List[str], List[str]]:
+    """(core, growing) terms of the competencies inventory, which back a requirement together with the profile
+    lists. Best effort: no file or a broken one is ([], []), the block is then built from the profile alone."""
+    try:
+        from .competencies import coverage_terms, load_competencies
+        return coverage_terms(load_competencies())
+    except Exception as exc:  # noqa: BLE001
+        print(f"[requirements] competencies not read: {type(exc).__name__}", flush=True)
+        return [], []
+
+
 def _with_requirements(item: WorkItem, deps: Deps, blob: str) -> Optional[str]:
     """``blob`` with the requirement block added, for a card about to be surfaced. None = leave it.
     Best effort: it never changes the score, never parks and never blocks surfacing."""
@@ -886,8 +897,9 @@ def _with_requirements(item: WorkItem, deps: Deps, blob: str) -> Optional[str]:
     try:
         answer = llm_requirements(deps.llm_client, item.raw_text or "", item.fetched_text, deps.profile,
                                   model=deps.cheap_model)
+        core_terms, growing_terms = _competency_terms()
         out = requirements.build(answer, (item.raw_text, item.fetched_text), deps.profile.hands_on,
-                                 deps.profile.in_development)
+                                 deps.profile.in_development, core_terms, growing_terms)
         if not out["block"]:
             return None
         claimed = [i for i in out["items"] if i["model_coverage"] in ("yes", "partial")]

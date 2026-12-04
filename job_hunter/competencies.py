@@ -76,6 +76,7 @@ class CompetencyEntry:
     explainer_en: str = ""
     resume_line: str = ""
     evidence: Tuple[Evidence, ...] = field(default_factory=tuple)
+    aliases: Tuple[str, ...] = ()      # other spellings of the term («Postgres» for «PostgreSQL»), optional
 
 
 def _as_str(value: Any) -> str:
@@ -95,6 +96,25 @@ def _parse_evidence(raw: Any) -> Tuple[Evidence, ...]:
             continue
         out.append(Evidence(project=project, source_ref=source_ref, note=_as_str(row.get("note"))))
     return tuple(out)
+
+
+def _parse_aliases(raw: Any) -> Tuple[str, ...]:
+    if not isinstance(raw, list):
+        return ()
+    return tuple(a for a in (_as_str(x) for x in raw) if a)
+
+
+def coverage_terms(entries: List["CompetencyEntry"]) -> Tuple[List[str], List[str]]:
+    """(core terms, growing terms): ``term_en``, ``term_ru`` and aliases of the entries a requirement may be
+    checked against. «core» backs a requirement, «growing» backs it partly; «skip» (deliberately not
+    practised) and «glossary» (vocabulary) never count. PURE."""
+    core: List[str] = []
+    growing: List[str] = []
+    for e in entries:
+        target = core if e.bucket == "core" else growing if e.bucket == "growing" else None
+        if target is not None:
+            target.extend(t for t in (e.term_en, e.term_ru, *e.aliases) if t)
+    return core, growing
 
 
 def parse_competencies(
@@ -130,6 +150,7 @@ def parse_competencies(
                     explainer_en=_as_str(row.get("explainer_en")),
                     resume_line=_as_str(row.get("resume_line")),
                     evidence=_parse_evidence(row.get("evidence")),
+                    aliases=_parse_aliases(row.get("aliases")),
                 )
             )
     return out
