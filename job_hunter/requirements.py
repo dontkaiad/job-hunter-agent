@@ -389,9 +389,20 @@ _YEARS_OR_DEGREE = re.compile(
     r"\bдиплом|\bdegree\b|\bbachelor|\bmaster['’]s", re.IGNORECASE)
 
 
+# Tools usually written in lowercase («pytest», «aiogram»): spelling cannot tell them from an ordinary word, so a short list does.
+_LOWERCASE_TOOLS = frozenset(
+    "pytest aiogram asyncio uvicorn gunicorn nginx redis mongodb mysql sqlite celery django flask fastapi numpy pandas "
+    "langchain langgraph openai anthropic kubernetes terraform ansible docker git jenkins grafana prometheus rabbitmq "
+    "kafka elasticsearch ollama vllm pgvector alembic sqlalchemy pydantic httpx aiohttp postgres postgresql react vue "
+    "angular typescript javascript python".split())
+# «PostgreSQL, … например MongoDB», «LangChain, etc»: what follows is an example, not a further requirement
+_EXAMPLE_MARK = re.compile(r"\b(?:e\.g\.|such as|etc\.?)(?!\w)|к\s+примеру|например|и\s+т\.\s?[дп]\.?", re.IGNORECASE)
+
+
 def tool_names(quote: str) -> List[str]:
     """The tools and technologies a requirement names, as far as spelling shows it: MCP, FastAPI, C++,
-    Node.js, and a capitalised Latin word (Docker, Django) unless it merely opens the sentence."""
+    Node.js, a capitalised Latin word (Docker, Django) unless it merely opens the sentence, and the tools of
+    ``_LOWERCASE_TOOLS`` in any case."""
     cyrillic = bool(re.search("[а-яё]", quote or "", re.IGNORECASE))
     quote = re.sub(r"\b([A-Z]{2,})\s*\((?:[A-Z][a-z]+\s*){2,}\)", r"\1", quote or "")   # «MCP (Model Context Protocol)»
     names: List[str] = []
@@ -403,7 +414,7 @@ def tool_names(quote: str) -> List[str]:
         before = quote[:m.start()].rstrip()
         opens = not before or before[-1] in ".!?:;•—–-("
         if (sum(c.isupper() for c in word) >= 2 or any(c in "+#." or c.isdigit() for c in word)
-                or (word[0].isupper() and (cyrillic or not opens))):
+                or (word[0].isupper() and (cyrillic or not opens)) or word.lower() in _LOWERCASE_TOOLS):
             names.append(word)
     return list(dict.fromkeys(names))
 
@@ -448,7 +459,8 @@ def in_profile(evidence: str, lines: Sequence[str]) -> bool:
 def covered_names(quote: str, lines: Sequence[str]) -> List[str]:
     """The tools of ``quote`` that one of ``lines`` names (spelling variants count). The requirement counts as
     covered when all of them are, or one of them for «A/B/C» and «A or B». [] when it is not covered."""
-    names = tool_names(quote)
+    example = _EXAMPLE_MARK.search(quote or "")
+    names = (tool_names(quote[:example.start()]) if example else []) or tool_names(quote)    # examples are not required
     found = [n for n in names if _names_it(n, lines)]
     if found and (len(found) == len(names) or _ALTERNATIVES.search(quote or "")):
         return found
