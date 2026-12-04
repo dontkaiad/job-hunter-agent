@@ -168,3 +168,32 @@ def test_a_broken_inventory_only_means_no_extra_terms(monkeypatch, capsys):
     monkeypatch.setattr(competencies, "load_competencies", boom)
     assert pipeline._competency_terms() == ([], [])
     assert "competencies not read: OSError" in capsys.readouterr().out
+
+
+# --- lowercase tools and examples ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("quote, names", [
+    ("опыт с pytest и aiogram", ["pytest", "aiogram"]),
+    ("Writing tests with pytest", ["pytest"]),
+    ("Опыт работы с redis, kafka", ["redis", "kafka"]),
+    ("Experience with the rest of the stack", []),          # ordinary words stay words
+])
+def test_lowercase_tools_are_names(quote, names):
+    assert R.tool_names(quote) == names
+
+
+def test_lowercase_tools_are_covered_by_the_competencies():
+    assert R.check_coverage("no", "Опыт с pytest", "", HANDS, (), ["pytest"], []) == R.STATED
+    assert R.check_coverage("no", "Опыт с pytest", "", HANDS, (), [], []) == R.NOT_STATED
+
+
+def test_a_tool_after_an_example_marker_is_not_required():
+    quote = "Опыт работы с реляционными БД PostgreSQL, нереляционными БД - к примеру, mongodb"
+    assert R.check_coverage("no", quote, "", HANDS, (), ["PostgreSQL"], []) == R.STATED
+    assert R.check_coverage("no", "Опыт с LangChain, LangGraph, etc", "", HANDS, (), ["LangGraph"], []) == R.STATED
+    assert R.check_coverage("no", "Experience with Docker such as Compose", "", ["Docker"], (), [], []) == R.STATED
+
+
+def test_without_an_example_marker_every_tool_is_still_required():
+    assert R.check_coverage("no", "Опыт с PostgreSQL и mongodb", "", HANDS, (), ["PostgreSQL"], []) != R.STATED
