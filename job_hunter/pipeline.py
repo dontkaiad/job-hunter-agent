@@ -185,6 +185,8 @@ class Deps:
     fetch_pause_s: float = 0.0
     fetch_fn: Optional[Callable[..., vacancy_fetch.FetchResult]] = None
     score_stats: ScoreRunStats = field(default_factory=ScoreRunStats)
+    # Per-harvest card / dollar limit (spend.HarvestLimit); None outside a harvest (add-by-URL is never limited).
+    harvest_limit: Optional[Any] = None
     # T1 AI/ML/LLM topic gate (scoring.topic_prefilter). False (default):
     # DRY-RUN — a miss is only logged (`[topic-gate]`), extract still runs
     # normally. True: a miss is treated like the other T1 prefilter drops

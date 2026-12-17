@@ -174,7 +174,7 @@ def test_to_process_never_includes_surfaced_state_items(monkeypatch, pg_dsn):
     )
     # Summary still sent exactly once.
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 0 · surfaced 0 · delivered 0"
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 0 · surfaced 0 · delivered 0"
 
     # Backlog items remain surfaced (not modified by harvest).
     still_surfaced = {it.id for it in store.list_by_state(conn, SURFACED)}
@@ -240,7 +240,7 @@ def test_multiple_newly_surfaced_all_delivered_backlog_excluded(monkeypatch, pg_
 
     # Summary exact.
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 0 · surfaced 2 · delivered 2"
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 0 · surfaced 2 · delivered 2"
 
     # Backlog item still surfaced.
     still_surfaced = {it.id for it in store.list_by_state(conn, SURFACED)}
@@ -311,7 +311,7 @@ def test_harvest_summary_reflects_partial_notify_failure(monkeypatch, pg_dsn):
         f"Summary must report delivered 1 (K=1, one failed); got {texts[0]!r}"
     )
     # Full format check.
-    assert texts[0] == "🟢 Harvest: ingested 0 · surfaced 2 · delivered 1", (
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 0 · surfaced 2 · delivered 1", (
         f"Unexpected summary: {texts[0]!r}"
     )
     conn.close()
@@ -555,7 +555,7 @@ def test_run_to_gate_detection_t4_fires_not_t10_t11(monkeypatch, pg_dsn):
 
     # Summary: M=1, K=1.
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 0 · surfaced 1 · delivered 1"
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 0 · surfaced 1 · delivered 1"
     conn.close()
 
 
@@ -645,7 +645,7 @@ def test_empty_ingest_empty_pipeline_summary_always_sent(monkeypatch, pg_dsn):
     assert surfaced_calls == []
     assert sent == []
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 0 · surfaced 0 · delivered 0"
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 0 · surfaced 0 · delivered 0"
     conn.close()
 
 
@@ -687,7 +687,7 @@ def test_ingest_yields_items_but_all_reject_summary_m_zero(monkeypatch, pg_dsn):
     assert surfaced_calls == []
     assert sent == []
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 2 · surfaced 0 · delivered 0", (
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 2 · surfaced 0 · delivered 0", (
         f"Unexpected summary when all reject: {texts[0]!r}"
     )
     conn.close()

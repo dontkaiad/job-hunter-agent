@@ -587,6 +587,20 @@ def park_stale_before(
     return ids
 
 
+def order_fresh_first(conn: psycopg.Connection, ids) -> List[int]:
+    """``ids`` in the order a harvest should drive them: human-approved work (approved / researched) first,
+    then the freshest cards (``created_at`` newest first). With a per-harvest limit the old tail waits."""
+    ids = list(ids)
+    if not ids:
+        return []
+    rows = conn.execute(
+        "SELECT id FROM work_items WHERE id = ANY(%s) "
+        "ORDER BY (state IN ('approved', 'researched')) DESC, created_at DESC, id DESC",
+        (ids,),
+    ).fetchall()
+    return [r["id"] for r in rows]
+
+
 class StateConflict(Exception):
     """The item's state is no longer the one the caller read (someone else moved it meanwhile)."""
 

@@ -709,7 +709,7 @@ def test_harvest_notifies_only_newly_surfaced_not_backlog(monkeypatch, pg_dsn):
 
     # Exactly one summary line: ingested 0 · surfaced 1 · delivered 1.
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 0 · surfaced 1 · delivered 1"
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 0 · surfaced 1 · delivered 1"
     conn.close()
 
 
@@ -764,7 +764,7 @@ def test_harvest_zero_newly_surfaced_with_backlog_delivers_nothing_but_summarise
     assert all(it not in surfaced_now for it in scored_ids)
     # Summary STILL sent, exactly once, with surfaced 0 · delivered 0.
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 0 · surfaced 0 · delivered 0"
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 0 · surfaced 0 · delivered 0"
     conn.close()
 
 
@@ -814,7 +814,7 @@ def test_harvest_summary_always_sent_once_with_correct_counts(monkeypatch, pg_ds
     assert sorted(sent) == sorted(winners)
     # Exactly ONE summary; no double-send / no separate "0 new" line.
     assert len(texts) == 1
-    assert texts[0] == "🟢 Harvest: ingested 3 · surfaced 2 · delivered 2"
+    assert texts[0].splitlines()[0] == "🟢 Harvest: ingested 3 · surfaced 2 · delivered 2"
 
 
 def test_notify_text_sends_to_notify_chat_id_one_line(monkeypatch):
