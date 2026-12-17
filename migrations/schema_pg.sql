@@ -58,7 +58,12 @@ CREATE TABLE IF NOT EXISTS work_items (
     -- one in the post body, and the final URL after fetching. Same key on two
     -- rows = the same vacancy posted twice (cross-channel duplicate).
     primary_url_key   TEXT,
-    final_url_key     TEXT
+    final_url_key     TEXT,
+    -- Queue parking by AGE (not a failure, not a state): a batch tag such as '2026-12-17-pre-14dec' or
+    -- 'auto-age'. A card with it set is skipped by the harvest backlog (store.list_by_state with
+    -- include_score_failed=False), so the model never sees it. State is unchanged; clearing the column
+    -- (UPDATE ... SET parked_stale = NULL WHERE parked_stale = '<tag>') puts the card back in the queue.
+    parked_stale      TEXT
 );
 
 -- Valid-state CHECK as a NAMED constraint, applied via idempotent drop+recreate
