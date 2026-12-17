@@ -62,6 +62,7 @@ class WorkItem:
     geo_verdict: Optional[str] = None
     geo_reason: Optional[str] = None
     geo_facts: Optional[str] = None
+    parked_stale: Optional[str] = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "WorkItem":
@@ -92,6 +93,7 @@ class WorkItem:
             geo_verdict=row.get("geo_verdict"),
             geo_reason=row.get("geo_reason"),
             geo_facts=row.get("geo_facts"),
+            parked_stale=row.get("parked_stale"),
         )
 
 
@@ -388,6 +390,7 @@ def _ensure_score_failure_columns(conn: psycopg.Connection) -> None:
         ("geo_verdict", "geo_verdict TEXT"),
         ("geo_reason", "geo_reason TEXT"),
         ("geo_facts", "geo_facts TEXT"),
+        ("parked_stale", "parked_stale TEXT"),
     ):
         if col not in have:
             conn.execute(f"ALTER TABLE work_items ADD COLUMN IF NOT EXISTS {ddl}")
@@ -531,14 +534,57 @@ def list_by_state(
     include_score_failed: bool = True,
 ) -> List[WorkItem]:
     """Items in ``state``, oldest-updated first. ``include_score_failed=False``
-    hides items that exhausted their scoring attempts (harvest must not retry them)."""
+    hides items that exhausted their scoring attempts (harvest must not retry them) and the
+    ones parked by age (``parked_stale`` set): the harvest backlog never hands those to the model."""
     where = ("state = %s" if include_score_failed
-             else "state = %s AND NOT score_failed AND NOT extract_failed")
+             else "state = %s AND NOT score_failed AND NOT extract_failed AND parked_stale IS NULL")
     rows = conn.execute(
         f"SELECT * FROM work_items WHERE {where} ORDER BY updated_at ASC LIMIT %s",
         (state, limit),
     ).fetchall()
     return [WorkItem.from_row(r) for r in rows]
+
+
+def park_stale_before(
+    conn: psycopg.Connection,
+    cutoff_iso: str,
+    tag: str,
+    *,
+    expect: Optional[int] = None,
+) -> List[int]:
+    """Park the queue cards accepted BEFORE ``cutoff_iso`` (compared with ``created_at``, UTC ISO text).
+
+    Sets ``parked_stale = tag`` on the cards the harvest would otherwise hand to the model: state
+    ``discovered`` or ``extracted``, not ``extract_failed`` / ``score_failed`` (the harvest skips those
+    already), not yet parked, and either never parked by the scorer (``defer_reason`` NULL) or ``link_only``.
+    Cards the model judged ``insufficient`` are left alone: they are re-scored only when their input changes.
+
+    Not a state move: the state, ``updated_at`` and the journal stay as they are, so the batch is undone
+    exactly by ``UPDATE work_items SET parked_stale = NULL WHERE parked_stale = <tag>``.
+    ONE transaction. When ``expect`` is given and the number of cards differs, nothing is written and
+    ``ValueError`` is raised. Returns the ids, ascending.
+    """
+    try:
+        rows = conn.execute(
+            """
+            UPDATE work_items SET parked_stale = %s
+             WHERE state IN ('discovered', 'extracted')
+               AND NOT extract_failed AND NOT score_failed
+               AND parked_stale IS NULL
+               AND created_at < %s
+               AND (defer_reason IS NULL OR defer_reason = 'link_only')
+            RETURNING id
+            """,
+            (tag, cutoff_iso),
+        ).fetchall()
+        ids = sorted(r["id"] for r in rows)
+        if expect is not None and len(ids) != expect:
+            raise ValueError(f"park_stale_before: expected {expect} cards, the rule matches {len(ids)}; nothing written")
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return ids
 
 
 class StateConflict(Exception):
