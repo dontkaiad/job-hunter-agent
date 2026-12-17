@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import timedelta
 from typing import List, Optional
 
 from dotenv import load_dotenv
@@ -28,6 +29,7 @@ from dotenv import load_dotenv
 from . import clock, ingest_telegram, obs, pipeline, sources, store, tg_logger
 from .bot import JobHunterBot, build_deps, notify
 from .config import Config, load_config
+from .spend import HarvestLimit
 from .states import SURFACED
 
 
@@ -59,8 +61,21 @@ async def ingest(cfg: Config, conn) -> List[int]:
 def _drive_items(conn, item_ids: List[int], deps) -> List[int]:
     """Blocking: run each item to its gate; return the ids that crossed into SURFACED. PURE sync."""
     newly: List[int] = []
-    for item_id in item_ids:
-        results = pipeline.run_to_gate(conn, item_id, deps=deps)
+    limit = getattr(deps, "harvest_limit", None)
+    for pos, item_id in enumerate(item_ids):
+        if limit is not None:
+            reason = limit.reached()
+            if reason:
+                # Like a credits halt: the rest keeps its state, no attempt is spent, the next harvest takes it.
+                limit.left = len(item_ids) - pos
+                print(f"[harvest] limit reached ({reason}): {limit.summary_line()}", flush=True)
+                break
+            limit.begin_card()
+        try:
+            results = pipeline.run_to_gate(conn, item_id, deps=deps)
+        finally:
+            if limit is not None:
+                limit.end_card()
         if any(r.to_state == SURFACED for r in results):
             newly.append(item_id)
     return newly
@@ -110,6 +125,14 @@ async def process_items(cfg, conn, item_ids: List[int], deps) -> List[int]:
 
 
 SCORE_FAIL_ALERT_RATIO = 0.20
+
+
+def _set_harvest_limit(deps, limit: Optional[HarvestLimit]) -> None:
+    """Attach (or clear) the per-harvest limit on ``deps`` (no-op for non-Deps stand-ins)."""
+    try:
+        deps.harvest_limit = limit
+    except AttributeError:
+        pass
 
 
 def _set_score_stats(deps, stats: "pipeline.ScoreRunStats") -> None:
@@ -301,6 +324,19 @@ async def harvest(cfg: Config, conn, bot: JobHunterBot, deps) -> List[int]:
     new_ids: List[int] = await ingest(cfg, conn)
     print(f"[harvest] ingested {len(new_ids)} new items (mode={cfg.ingest_mode})")
 
+    # Age ceiling: a card accepted more than harvest_max_age_days ago is parked (never reaches the model).
+    # Housekeeping: a failure here must not stop the harvest (the per-harvest limit below still guards money).
+    aged: List[int] = []
+    max_age_days = getattr(cfg, "harvest_max_age_days", None)
+    if max_age_days:
+        try:
+            cutoff = (clock.now_utc() - timedelta(days=max_age_days)).isoformat()
+            aged = store.park_stale_before(conn, cutoff, "auto-age")
+            if aged:
+                print(f"[harvest] parked {len(aged)} cards older than {max_age_days} days (auto-age)", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[harvest] age parking failed (ignored): {exc!r}", flush=True)
+
     # 2) Drive every discovered/extracted/scored item to its gate AND record
     # which items were freshly surfaced THIS run. ``run_to_gate`` already
     # returns the List[AdvanceResult] for every step it took; an item that
@@ -331,9 +367,15 @@ async def harvest(cfg: Config, conn, bot: JobHunterBot, deps) -> List[int]:
     except Exception as exc:  # noqa: BLE001
         print(f"[harvest] geo purge failed (ignored): {exc!r}", flush=True)
     newly_surfaced: List[int] = []
+    # Per-harvest limit (cards / dollars), freshest first; the rest waits for the next harvest.
+    limit: Optional[HarvestLimit] = None
+    if getattr(cfg, "harvest_max_cards", None) and getattr(cfg, "harvest_max_usd", None):
+        limit = HarvestLimit(max_cards=cfg.harvest_max_cards, max_usd=cfg.harvest_max_usd)
+    _set_harvest_limit(deps, limit)
     try:
-        newly_surfaced = await process_items(cfg, conn, sorted(to_process), deps)
+        newly_surfaced = await process_items(cfg, conn, store.order_fresh_first(conn, to_process), deps)
     finally:
+        _set_harvest_limit(deps, None)                   # add-by-URL is never limited
         _set_score_stats(deps, pipeline.ScoreRunStats())  # non-halting again for add-by-URL
     alert = scoring_alert_text(run_stats)
     if alert:
@@ -364,9 +406,12 @@ async def harvest(cfg: Config, conn, bot: JobHunterBot, deps) -> List[int]:
     # watchdog would fire a spurious "harvest hasn't run" alert for a run that
     # actually completed). Swallow + log; the harvest body already succeeded.
     try:
-        await bot.notify_text(
-            f"🟢 Harvest: ingested {len(new_ids)} · surfaced {len(newly_surfaced)} · delivered {len(sent)}"
-        )
+        summary = f"🟢 Harvest: ingested {len(new_ids)} · surfaced {len(newly_surfaced)} · delivered {len(sent)}"
+        if limit is not None:
+            summary += "\n" + limit.summary_line()
+        if aged:
+            summary += f"\nстарше {max_age_days} дн.: припарковано {len(aged)}"
+        await bot.notify_text(summary)
     except Exception as exc:  # noqa: BLE001 - summary is non-critical
         print(f"[harvest] summary send failed (non-fatal): {exc!r}")
 

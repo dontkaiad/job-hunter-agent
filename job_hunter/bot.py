@@ -1466,7 +1466,7 @@ def build_deps(cfg: Config) -> Deps:
     from .profile import load_profile
 
     profile = load_profile()
-    return Deps(
+    deps = Deps(
         llm_client=llm_client, fx=fx,
         cheap_model=cfg.cheap_model, judge_model=cfg.judge_model,
         draft_model=cfg.draft_model or None,
@@ -1494,6 +1494,19 @@ def build_deps(cfg: Config) -> Deps:
         requirement_lines=True,
         letter_style=True,
     )
+    if llm_client is not None:
+        # Every API response also feeds the per-harvest limit (spend.HarvestLimit) while a harvest runs.
+        _db_sink = llm_client.usage_sink
+
+        def _usage_sink(rec):
+            if _db_sink is not None:
+                _db_sink(rec)
+            limit = deps.harvest_limit
+            if limit is not None:
+                limit.on_usage(rec)
+
+        llm_client.usage_sink = _usage_sink
+    return deps
 
 
 def main() -> None:

@@ -244,6 +244,13 @@ class Config:
     # from the last ``new_channel_lookback_days`` days. After that, only posts
     # newer than the persisted per-channel watermark are ingested.
     new_channel_lookback_days: int = 14
+    # Harvest safety limits (spend.py): after any idle spell the pipeline must not eat the balance at once.
+    # A card older than ``harvest_max_age_days`` (created_at) is parked (parked_stale='auto-age') and never reaches
+    # the model; one harvest sends at most ``harvest_max_cards`` cards to the model and spends at most
+    # ``harvest_max_usd`` (by the tokens the API reports). The rest waits for the next harvest.
+    harvest_max_age_days: int = 7
+    harvest_max_cards: int = 60
+    harvest_max_usd: float = 1.50
 
     def require(self, *names: str) -> None:
         """Raise if any named config attribute is missing/empty."""
@@ -262,6 +269,22 @@ def _int_or_none(value: str) -> Optional[int]:
         return int(value)
     except ValueError:
         return None
+
+
+def _positive_int_or(value: str, default: int) -> int:
+    """A positive integer from an env string; anything else (empty, text, zero, negative) -> default.
+    A safety limit cannot be switched off by a typo or a 0."""
+    n = _int_or_none(value or "")
+    return n if n is not None and n > 0 else default
+
+
+def _positive_float_or(value: str, default: float) -> float:
+    """A positive finite number from an env string; anything else -> default."""
+    try:
+        x = float((value or "").strip())
+    except ValueError:
+        return default
+    return x if 0.0 < x < float("inf") else default
 
 
 def _share_or_default(value: str, default: float) -> float:
@@ -354,6 +377,9 @@ def load_config(env: Optional[dict] = None) -> Config:
         fx_provider=get("FX_PROVIDER") or "frankfurter",
         fx_cache_ttl=_int_or_none(get("FX_CACHE_TTL")) or 86400,
         new_channel_lookback_days=_int_or_none(get("NEW_CHANNEL_LOOKBACK_DAYS")) or 14,
+        harvest_max_age_days=_positive_int_or(get("HARVEST_MAX_AGE_DAYS"), 7),
+        harvest_max_cards=_positive_int_or(get("HARVEST_MAX_CARDS"), 60),
+        harvest_max_usd=_positive_float_or(get("HARVEST_MAX_USD"), 1.50),
         jobicy_geos=_split_csv(get("JOBICY_GEOS")),
         jobicy_industry=get("JOBICY_INDUSTRY") or "dev",
         jobicy_count=_int_or_none(get("JOBICY_COUNT")) or 50,
